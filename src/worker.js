@@ -1,6 +1,6 @@
 // TripHub server. A Cloudflare Worker: serves the app screen from /public and the data API under /api.
 // Bindings (see wrangler.jsonc): DB = D1 database, AI = Workers AI, ASSETS = the files in /public.
-// Optional secret ANTHROPIC_API_KEY makes the AI guide use Claude instead of Workers AI.
+// AI guide: secret GEMINI_API_KEY -> Gemini Flash (falls back if it fails); else secret ANTHROPIC_API_KEY -> Claude; else Workers AI.
 //
 // Locks:
 // - Trip code: PBKDF2-SHA256 (10,000 iterations, so a check fits the free plan's ~10 ms CPU), salted. An old SHA-256
@@ -471,8 +471,38 @@ async function aiQuota(db, memberId) {
   return 0;
 }
 
+// Google Gemini (secret GEMINI_API_KEY, paid tier: the free tier is not allowed for EU users).
+// GEMINI_MODEL can pin a model; default is Google's alias for the newest Flash.
+async function askGemini(env, system, messages) {
+  const contents = [];
+  for (const m of messages) {
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    if (!contents.length && role !== 'user') continue;
+    contents.push({ role, parts: [{ text: String(m.content || '') }] });
+  }
+  if (!contents.length) return null;
+  const model = env.GEMINI_MODEL || 'gemini-flash-latest';
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 4096 } }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!r.ok) throw new Error('gemini_' + r.status);
+  const j = await r.json();
+  const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+  return parts.filter(x => !x.thought).map(x => x.text || '').join('').trim();
+}
+
 async function askAI(env, system, messages) {
   try {
+    if (env.GEMINI_API_KEY) {
+      // Gemini first. If it fails (down, limit, bad key), fall through to Claude or Workers AI.
+      try {
+        const t = await askGemini(env, system, messages);
+        if (t) return t;
+      } catch (e) { console.error('triphub gemini failed, using fallback'); }
+    }
     if (env.ANTHROPIC_API_KEY) {
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
