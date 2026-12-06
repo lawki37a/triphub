@@ -8,7 +8,7 @@ Trip facts and open items live in the claude.ai project doc `Trip-context.md`, n
 - `public/index.html`: the whole phone screen (HTML, CSS, JS in one file, no build step, no framework).
   Libraries from CDNs: Google Fonts (Inter), Leaflet 1.9.4 for the map.
 - `src/worker.js`: Cloudflare Worker. Serves `/public` and the API under `/api/*`.
-- `wrangler.jsonc`: bindings. `DB` = D1 database `triphub` (id d732bafb-6fa8-41ea-afd5-3d48c23391d0), `AI` = Workers AI, `ASSETS` = `/public`.
+- `wrangler.jsonc`: bindings. `DB` = D1 database `triphub` (id d732bafb-6fa8-41ea-afd5-3d48c23391d0), `AI` = Workers AI, `ASSETS` = `/public`. `previews` is an empty block so pull-request preview builds can run without pointing at the live database.
 - Outside services called from the phone: Open-Meteo (weather, geocoding), Nominatim (address to map pin), OpenStreetMap tiles.
 
 ## Data model (D1)

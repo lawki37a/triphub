@@ -13,5 +13,8 @@
   ],
   // Cloudflare's built-in AI, used by the AI guide
   "ai": { "binding": "AI" },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Pull requests run "wrangler preview". That command refuses to start without this block.
+  // Leave it empty so a preview cannot use the live trip database.
+  "previews": {}
 }
