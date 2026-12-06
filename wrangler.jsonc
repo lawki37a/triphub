@@ -5,7 +5,9 @@
   "compatibility_date": "2025-10-01",
   // The app screen (HTML, icon) lives in /public
   "assets": { "directory": "./public", "binding": "ASSETS" },
-  // Where the trip data is stored
+  // Where the trip data is stored.
+  // Wrong trip-code attempts, member PINs and the AI guide limit also live in this database.
+  // Nothing else needs to be connected in Cloudflare.
   "d1_databases": [
     { "binding": "DB", "database_name": "triphub", "database_id": "d732bafb-6fa8-41ea-afd5-3d48c23391d0" }
   ],
