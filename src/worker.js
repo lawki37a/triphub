@@ -3,7 +3,7 @@
 // Optional secret ANTHROPIC_API_KEY makes the AI guide use Claude instead of Workers AI.
 //
 // Locks:
-// - Trip code: PBKDF2-SHA256 (100,000 iterations, the most Workers allows), salted. An old SHA-256
+// - Trip code: PBKDF2-SHA256 (10,000 iterations, so a check fits the free plan's ~10 ms CPU), salted. An old SHA-256
 //   hash is still accepted once, then replaced with PBKDF2. Wrong codes are counted per IP.
 // - After a correct code, the phone gets a signed trip token so later requests skip the slow hash.
 // - Each person has a PIN. The server gives their phone a member token. Writes are tied to that person.
@@ -14,7 +14,7 @@ const COLS = new Set(['trip', 'members', 'flights', 'stays', 'chat', 'polls', 'c
 const IMG = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const ID = /^[\w-]{1,64}$/;
 const PIN = /^\d{4,6}$/;
-const PBKDF2_ITERS = 100000; // Workers rejects a higher PBKDF2 count.
+const PBKDF2_ITERS = 10000; // Free Workers plan has ~10 ms CPU per request; 100,000 took ~16 ms. Lockouts limit guessing.
 const CODE_WINDOW = 15 * 60 * 1000;
 const CODE_FAILS = 8;
 const PIN_WINDOW = 15 * 60 * 1000;

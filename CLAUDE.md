@@ -12,7 +12,7 @@ Trip facts and open items live in the claude.ai project doc `Trip-context.md`, n
 - Outside services called from the phone: Open-Meteo (weather, geocoding), Nominatim (address to map pin), OpenStreetMap tiles.
 
 ## Data model (D1)
-- `meta(k,v)`: `code` = PBKDF2-SHA256 of the trip code (`pbkdf2$100000$<salt>$<hash>`, password string `triphub:` + code). A leftover unsalted SHA-256 (`triphub:` + code) still matches once, then is replaced with PBKDF2. `secret` = HMAC key for trip tokens, member tokens and photo signatures. 100,000 iterations is the highest Workers allows.
+- `meta(k,v)`: `code` = PBKDF2-SHA256 of the trip code (`pbkdf2$10000$<salt>$<hash>`, password string `triphub:` + code). A leftover unsalted SHA-256 (`triphub:` + code) still matches once, then is replaced with PBKDF2. `secret` = HMAC key for trip tokens, member tokens and photo signatures. 10,000 iterations, so one check stays under the free plan's ~10 ms CPU limit (100,000 took ~16 ms); wrong-try lockouts limit guessing. Changing the count makes stored codes and PINs stop matching.
 - `items(col,id,data,upd,del)`: every record is a JSON document in a collection. Deletes are soft (`del=1`) so other phones sync them.
   Collections: trip (doc `main`), members, flights, stays, chat, polls, chores, expenses, places, photos, events, daynotes (id = date).
   Member docs hold `nick`, `ts`, `role` (`admin` = organiser, the earliest member, else the first to join) and `pinSet`. Never the PIN.
