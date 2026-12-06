@@ -180,7 +180,7 @@ const V={};
 
 V.gate=()=>mode==='load'?empty('Loading…')
   :mode==='down'?`<div class="card gate"><h3>Can't reach the trip</h3><p class="mute">Check your connection and try again.</p><button class="btn pri" data-act="retry">Try again</button></div>`
-  :mode==='nodb'?`<div class="card gate"><h3>Almost there</h3><p>The website is live, but its database is not connected yet. In Cloudflare, add a D1 database to this project with the variable name <b>DB</b>, then redeploy. The README in the GitHub repo has the steps.</p><button class="btn pri" data-act="retry">Check again</button></div>`
+  :mode==='nodb'?`<div class="card gate"><h3>Almost there</h3><p>The website is live, but its database is not connected yet. Check that the project was imported as a Worker with the file wrangler.jsonc. The README in the GitHub repo has the steps.</p><button class="btn pri" data-act="retry">Check again</button></div>`
   :mode==='setup'?`<div class="card gate"><p class="big">Start your trip</p><p class="mute">You are the first one here. Choose a trip code. Your travel companions need this code to get in, so make it hard to guess (at least 6 characters).</p><label>Trip code<input id="g_code" autocomplete="off" autocapitalize="off"></label><div id="g_err" class="err" role="alert"></div><button class="btn pri" data-act="gsetup">Create the trip</button></div>`
   :`<div class="card gate"><p class="big">Welcome</p><p class="mute">Type the trip code you got from your group.</p><label>Trip code<input id="g_code" autocomplete="off" autocapitalize="off"></label><div id="g_err" class="err" role="alert"></div><button class="btn pri" data-act="gcode">Open the trip</button></div>`;
 
@@ -354,7 +354,7 @@ function ctx(){const t=S.trip||{};return `You are the travel guide for a group t
 Trip: ${t.name||''}. Destination: ${t.dest||'unknown'}. Dates: ${t.start||'?'} to ${t.end||'?'}. Group size: ${Object.keys(S.members).length||'unknown'}.
 Stays: ${S.stays.map(s=>s.name+' ('+(s.address||'')+')').join('; ')||'none saved'}.
 Saved places: ${S.places.map(p=>p.name).join('; ')||'none'}.`}
-const aiWhy=e=>e&&e.code==='no_ai'?'The AI guide is not switched on yet. The README in the GitHub repo explains how (step 4).':'The guide could not answer just now. Try again in a minute.';
+const aiWhy=e=>e&&e.code==='no_ai'?'The AI guide is not switched on yet. The README in the GitHub repo explains how.':'The guide could not answer just now. Try again in a minute.';
 async function ask(q){if(busy)return;busy=true;G.push({role:'user',content:q},{role:'assistant',content:''});render();const last=G[G.length-1];
   try{last.content=(await api('POST','/api/ai',{system:ctx(),messages:G.slice(0,-1)})).text||'No answer.'}catch(e){last.content=aiWhy(e)}
   busy=false;schedule()}

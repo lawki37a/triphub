@@ -1,0 +1,15 @@
+{
+  // Cloudflare reads this file on every deploy. It tells Cloudflare what the app needs.
+  "name": "triphub",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-10-01",
+  // The app screen (HTML, icon) lives in /public
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // Where the trip data is stored
+  "d1_databases": [
+    { "binding": "DB", "database_name": "triphub", "database_id": "d732bafb-6fa8-41ea-afd5-3d48c23391d0" }
+  ],
+  // Cloudflare's built-in AI, used by the AI guide
+  "ai": { "binding": "AI" },
+  "observability": { "enabled": true }
+}

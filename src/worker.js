@@ -1,5 +1,6 @@
-// TripHub API. Runs as a Cloudflare Pages Function. Needs a D1 database bound as "DB".
-// Optional: a Workers AI binding "AI", or a secret ANTHROPIC_API_KEY, for the AI guide.
+// TripHub server. A Cloudflare Worker: serves the app screen from /public and the data API under /api.
+// Bindings (see wrangler.jsonc): DB = D1 database, AI = Workers AI, ASSETS = the files in /public.
+// Optional secret ANTHROPIC_API_KEY makes the AI guide use Claude instead of Workers AI.
 
 const COLS = new Set(['trip', 'members', 'flights', 'stays', 'chat', 'polls', 'chores', 'expenses', 'places', 'photos', 'events', 'daynotes']);
 const IMG = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -43,12 +44,19 @@ async function askAI(env, system, messages) {
   return null;
 }
 
-export async function onRequest({ request, env, params }) {
+export default {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
+    return api(request, env, path.slice(5).split('/').filter(Boolean));
+  },
+};
+
+async function api(request, env, p) {
   const db = env.DB;
   if (!db) return err('no_db', 503);
   try {
     await init(db);
-    const p = params.path || [];
     const m = request.method;
     const stored = await db.prepare("SELECT v FROM meta WHERE k='code'").first('v');
 
