@@ -150,13 +150,20 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
 const S={trip:null,members:{},flights:[],stays:[],chat:[],polls:[],chores:[],expenses:[],places:[],photos:[],events:[],notes:{}};
-let mode='load',code=ls.get('th_code'),uid=ls.get('th_uid'),loaded=false,since=0,seen={},wk=null,placeFilter='all',G=[],busy=false,W=null,wBusy=false,map=null,layer=null,mapKey='';
+let mode='load',code=ls.get('th_code'),uid=ls.get('th_uid'),tripToken=ls.get('th_token'),memberToken=ls.get('th_member'),photoExp=0,photoSigs={},gateErr='',loaded=false,since=0,seen={},wk=null,placeFilter='all',G=[],busy=false,W=null,wBusy=false,map=null,layer=null,mapKey='';
 const canWrite=true;
 
 /* ---------- server ---------- */
-async function api(method,path,body){const blob=body instanceof Blob,h={'x-trip-code':code||''};if(body&&!blob)h['content-type']='application/json';
-  const r=await fetch(path,{method,headers:h,body:body?(blob?body:JSON.stringify(body)):undefined});const j=await r.json().catch(()=>({}));
-  if(!r.ok){const e=new Error(j.error||'http');e.code=j.error||String(r.status);throw e}return j}
+async function api(method,path,body,opt){const retry=opt&&opt.retry,blob=body instanceof Blob,h={};
+  if(tripToken)h['x-trip-token']=tripToken;else if(code)h['x-trip-code']=code;
+  if(memberToken)h['x-member-token']=memberToken;
+  if(body&&!blob)h['content-type']='application/json';
+  let r;try{r=await fetch(path,{method,headers:h,body:body?(blob?body:JSON.stringify(body)):undefined})}catch(e){const err=new Error('down');err.code='down';throw err}
+  const j=await r.json().catch(()=>({}));
+  if(r.ok){if(j.token){tripToken=j.token;ls.set('th_token',tripToken)}if(j.photoExp){photoExp=j.photoExp;photoSigs=j.photoSigs||photoSigs}return j}
+  if(j.error==='bad_code'&&tripToken&&code&&!retry){tripToken=null;ls.set('th_token',null);return api(method,path,body,{retry:true})}
+  if(j.error==='need_member'&&memberToken){memberToken=null;ls.set('th_member',null);schedule()}
+  const e=new Error(j.error||'http');e.code=j.error||String(r.status);e.retry=j.retry||0;throw e}
 const nid=()=>(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2)).replace(/-/g,'').slice(0,20);
 async function put(c,id,d,m){await api('POST',`/api/items/${c}/${id}`,{data:d,merge:m?1:0});await sync()}
 const ref=(c,id)=>({id,set:d=>put(c,id,d,0),update:d=>put(c,id,d,1),delete:()=>api('DELETE',`/api/items/${c}/${id}`).then(sync)});
@@ -168,10 +175,16 @@ function apply(it){const k=it.col+'/'+it.id;if(seen[k]===it.upd)return false;see
   else if(S[it.col]){S[it.col]=S[it.col].filter(x=>x.id!==it.id);if(!it.del)S[it.col].push({...d,id:it.id})}
   return true}
 let syncing=false,again=false,lastOk=0,offline=false;
+function needTickets(){if(!photoExp||photoExp-Date.now()<120000)return true;return S.photos.some(p=>p.asset&&!photoSigs[p.asset])}
 async function sync(){if(mode!=='app')return;if(syncing){again=true;return}syncing=true;
-  try{const j=await api('GET','/api/sync?since='+Math.max(0,since-3000));let ch=false;j.items.forEach(it=>{ch=apply(it)||ch});since=Math.max(since,j.now||0);lastOk=Date.now();if(offline){offline=false;ch=true}
-    if(!loaded){loaded=true;ch=true}if($('#banner').textContent.startsWith('No connection'))banner('');if(ch)schedule()}
-  catch(e){if(e.code==='bad_code'){code=null;ls.set('th_code',null);mode='code';render()}else if(e.code==='no_db'){mode='nodb';render()}else{banner('No connection. Showing what was loaded last.');if(!offline){offline=true;schedule()}}}
+  const ask=needTickets(),prevExp=photoExp,prevSigs=JSON.stringify(photoSigs);
+  try{const j=await api('GET','/api/sync?since='+Math.max(0,since-3000)+(ask?'&tickets=1':''));let ch=false;j.items.forEach(it=>{ch=apply(it)||ch});since=Math.max(since,j.now||0);lastOk=Date.now();if(offline){offline=false;ch=true}
+    if(!loaded){loaded=true;ch=true}
+    if(uid&&!S.members[uid]){uid=null;memberToken=null;ls.set('th_uid',null);ls.set('th_member',null);ch=true}
+    if(j.photoExp&&(j.photoExp!==prevExp||JSON.stringify(j.photoSigs||{})!==prevSigs))ch=true;
+    if(!ask&&S.photos.some(p=>p.asset&&!photoSigs[p.asset]))again=true;
+    if($('#banner').textContent.startsWith('No connection'))banner('');if(ch)schedule()}
+  catch(e){if(e.code==='bad_code'){code=null;tripToken=null;ls.set('th_code',null);ls.set('th_token',null);mode='code';gateErr='The trip code is no longer valid. Ask your group for the current one.';render()}else if(e.code==='locked'){banner('Too many tries. Wait '+waitText(e)+' and try again.')}else if(e.code==='no_db'){mode='nodb';render()}else{banner('No connection. Showing what was loaded last.');if(!offline){offline=true;schedule()}}}
   syncing=false;if(again){again=false;sync()}}
 setInterval(()=>{if(!document.hidden)sync()},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
@@ -184,7 +197,10 @@ const monday=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.se
 const fd=(s,o)=>{try{return pd(s).toLocaleDateString(undefined,o||{weekday:'short',day:'numeric',month:'short'})}catch(e){return s}};
 const fdt=s=>s?fd(s)+(s.length>10?', '+s.slice(11,16):''):'';
 const nm=id=>(S.members[id]&&S.members[id].nick)||'Someone';
-const joined=()=>!!(uid&&S.members[uid]);
+const authed=()=>!!(memberToken&&uid&&S.members[uid]);
+const joined=authed;
+const waitText=e=>{const s=e&&e.retry||0,m=Math.max(1,Math.ceil(s/60));return m+' minute'+(m===1?'':'s')};
+function photoUrl(id){const s=photoSigs[id];if(!s||!photoExp)return '';return '/api/photos/'+encodeURIComponent(id)+'?e='+photoExp+'&s='+encodeURIComponent(s)}
 const cur=()=>(S.trip&&S.trip.currency)||'EUR';
 const money=n=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:cur()}).format(n)}catch(e){return (Math.round(n*100)/100).toFixed(2)+' '+cur()}};
 const mapLinks=q=>q?`<a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}">Google Maps</a> <a class="btn sm" target="_blank" rel="noopener" href="https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes">Waze</a>`:'';
@@ -210,8 +226,8 @@ const V={};
 V.gate=()=>mode==='load'?empty('Loading…')
   :mode==='down'?`<div class="card gate"><h3>Can't reach the trip</h3><p class="mute">Check your connection and try again.</p><button class="btn pri" data-act="retry">Try again</button></div>`
   :mode==='nodb'?`<div class="card gate"><h3>Almost there</h3><p>The website is live, but its database is not connected yet. Check that the project was imported as a Worker with the file wrangler.jsonc. The README in the GitHub repo has the steps.</p><button class="btn pri" data-act="retry">Check again</button></div>`
-  :mode==='setup'?`<div class="card gate"><p class="big">Start your trip</p><p class="mute">You are the first one here. Choose a trip code. Your travel companions need this code to get in, so make it hard to guess (at least 6 characters).</p><label>Trip code<input id="g_code" autocomplete="off" autocapitalize="off"></label><div id="g_err" class="err" role="alert"></div><button class="btn pri" data-act="gsetup">Create the trip</button></div>`
-  :`<div class="card gate"><p class="big">Welcome</p><p class="mute">Type the trip code you got from your group.</p><label>Trip code<input id="g_code" autocomplete="off" autocapitalize="off"></label><div id="g_err" class="err" role="alert"></div><button class="btn pri" data-act="gcode">Open the trip</button></div>`;
+  :mode==='setup'?`<div class="card gate"><p class="big">Start your trip</p><p class="mute">You are the first one here. Choose a trip code your companions will need to get in. Use at least 12 characters and a number, or tap Suggest a code. It is the key to the whole trip, so make it hard to guess.</p><label>Trip code<input id="g_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button class="btn" type="button" data-act="suggest">Suggest a code</button><div id="g_err" class="err" role="alert">${esc(gateErr)}</div><button class="btn pri" data-act="gsetup">Create the trip</button></div>`
+  :`<div class="card gate"><p class="big">Welcome</p><p class="mute">Type the trip code you got from your group. It is case-sensitive.</p><label>Trip code<input id="g_code" autocomplete="off" autocapitalize="off" spellcheck="false"></label><div id="g_err" class="err" role="alert">${esc(gateErr)}</div><button class="btn pri" data-act="gcode">Open the trip</button></div>`;
 
 const IC={
 plane:'<path d="M2 16l20-6-3-3-7 2-5-5-2 1 3 6-4 1-2-2-1 1z"/>',
@@ -233,7 +249,8 @@ const hm=t=>new Date(t).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-d
 V.home=()=>{const t=S.trip;let h='';
   if(!loaded)return empty('Loading the trip…');
   h+=`<div class="mute" style="margin-top:-6px">${esc(new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'}))}</div>`;
-  if(!joined())h+=`<div class="card"><h3>Who are you?</h3><p class="mute">Tell the app your name once, so expenses, chores, votes and messages carry your name.</p><button class="btn pri" data-act="join">Join the group</button></div>`;
+  if(!uid||!S.members[uid])h+=`<div class="card"><h3>Who are you?</h3><p class="mute">Tell the app your name, and choose a PIN, so expenses, chores, votes and messages stay yours.</p><button class="btn pri" data-act="join">Join the group</button></div>`;
+  else if(!memberToken){const set=!S.members[uid].pinSet;h+=`<div class="card"><h3>${set?'Choose your PIN':'Enter your PIN'}</h3><p class="mute">${set?'This name has no PIN yet. Choose 4 to 6 digits. You will need them on a new phone.':'Type the PIN you chose for '+esc(nm(uid))+', so nobody else can use your name.'}</p><button class="btn pri" data-act="pin">${set?'Choose a PIN':'Enter PIN'}</button></div>`}
   if(!t)h+=`<div class="card"><p class="big">Start here</p><p class="mute">Give the trip a name, a destination and dates. Everything else hangs on that.</p><button class="btn pri" data-act="trip">Set up the trip</button></div>`;
   else{const place=(t.dest||'').split(',')[0].trim();let big='',sub='';
     if(t.start){const n=Math.round((pd(t.start)-pd(today()))/864e5),len=t.end?Math.round((pd(t.end)-pd(t.start))/864e5)+1:0;
@@ -248,7 +265,7 @@ V.home=()=>{const t=S.trip;let h='';
     <div class="fl"><div><span class="mute">${esc(nf.from||'?')}</span><b class="num">${esc(nf.dep.slice(11,16)||'–')}</b><span class="mute" style="font-size:12px">${esc(fd(nf.dep))}</span></div><hr>
     <div><span class="mute">${esc(nf.to||'?')}</span><b class="num">${esc((nf.arr||'').slice(11,16)||'–')}</b><span class="mute" style="font-size:12px">${nf.arr?esc(fd(nf.arr)):''}</span></div></div>
     <div class="mute" style="font-size:12px;margin-top:8px">Local time at each airport</div></a>`;
-  const myCh=S.chores.filter(c=>c.who===uid&&!c.done).length,open=joined()?S.polls.filter(p=>!(p.votes&&uid in p.votes)):[],bal=joined()?(balances()[uid]||0):0;
+  const myCh=joined()?S.chores.filter(c=>c.who===uid&&!c.done).length:0,open=joined()?S.polls.filter(p=>!(p.votes&&uid in p.votes)):[],bal=joined()?(balances()[uid]||0):0;
   if(t&&t.dest)loadWx();const wx=W&&t&&W.dest===t.dest&&!W.err&&W.cur;
   h+=`<div class="hub"><a class="tile" href="#weather"><b style="color:var(--warm)">Weather${wx?' · '+esc(W.place.split(',')[0]):''}</b>${wx?`<span class="big num">${Math.round(W.cur.temperature_2m)}°</span><span>${WMO(W.cur.weather_code)}</span>`:'<span>Live forecast</span>'}</a>
     <a class="tile" href="#budget"><b style="color:var(--ok)">Budget</b>${joined()&&Math.abs(bal)>=.005?`<span class="big num">${esc(money(Math.abs(bal)))}</span><span>${bal<0?'You still owe':'You get back'}</span>`:`<span class="big num">${esc(money(S.expenses.reduce((s,e)=>s+(+e.amount||0),0)))}</span><span>Spent together</span>`}</a></div>`;
@@ -258,9 +275,9 @@ V.home=()=>{const t=S.trip;let h='';
     ${it('polls','vote','#7a4fd0','Polls',open.length?open.length+' to vote':S.polls.length||'')}${it('chores','check','#b8641f','Corvee',myCh?myCh+' for you':S.chores.length||'')}
     ${it('map','map','#23866a','Map','')}${it('photos','cam','#b0457f','Photos',S.photos.length||'')}
     ${it('weather','sun','#c7881a','Weather','14 days')}${it('guide','star','#5a6fd8','AI guide','Needs signal')}</div>`;
-  const ppl=Object.keys(S.members);
-  h+=`<div class="card"><h3>Who is coming</h3><div class="mute">${ppl.length?ppl.map(k=>esc(nm(k))).join(', '):'Nobody has joined yet.'}</div></div>
-    <div class="card"><h3>Invite the others</h3><p class="mute">Send them the link to this page and tell them the trip code. No account needed.</p><div class="row"><button class="btn sm" data-act="copy">Copy link</button><button class="btn sm" data-act="tut">How this app works</button><button class="btn sm" data-act="leave">Sign out on this phone</button></div></div>`;
+  const ppl=Object.keys(S.members),waiting=ppl.filter(k=>!S.members[k].pinSet).length;
+  h+=`<div class="card"><h3>Who is coming</h3><div class="mute">${ppl.length?ppl.map(k=>esc(nm(k))+(S.members[k].role==='admin'?' · organiser':'')).join(', '):'Nobody has joined yet.'}</div>${joined()&&S.members[uid].role==='admin'&&waiting?`<p class="mute">${waiting===1?'1 person has':waiting+' people have'} not chosen a PIN yet. Ask them to open the app.</p>`:''}</div>
+    <div class="card"><h3>Invite the others</h3><p class="mute">Send them the link to this page and tell them the trip code. Each person picks a name and a PIN, so nobody else can speak or vote as them.</p><div class="row"><button class="btn sm" data-act="copy">Copy link</button><button class="btn sm" data-act="tut">How this app works</button>${joined()&&S.members[uid].role==='admin'?'<button class="btn sm" data-act="resetpin">Someone forgot their PIN</button>':''}<button class="btn sm" data-act="leave">Sign out on this phone</button></div></div>`;
   return h};
 
 function dayItems(d){const a=[];
@@ -335,9 +352,9 @@ function drawMap(){if(!window.L){$('#mapbox').textContent='The map could not be 
   setTimeout(()=>map.invalidateSize(),60)}
 
 V.photos=()=>{const ps=[...S.photos].filter(p=>/^[\w-]+$/.test(p.asset||'')).sort((a,b)=>(b.ts||0)-(a.ts||0));
-  return '<button class="btn pri" data-act="pick">Add photos</button>'+(ps.length?`<div class="pics">${ps.map(p=>`<button data-act="photo" data-id="${esc(p.id)}" aria-label="Open photo by ${esc(nm(p.by))}"><img loading="lazy" alt="" src="/api/photos/${p.asset}"></button>`).join('')}</div>`:empty('No photos yet. Everyone can add theirs here, so they end up in one place.'))};
+  return '<button class="btn pri" data-act="pick">Add photos</button>'+(ps.length?`<div class="pics">${ps.map(p=>{const src=photoUrl(p.asset);return `<button data-act="photo" data-id="${esc(p.id)}" aria-label="Open photo by ${esc(nm(p.by))}">${src?`<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${src}">`:''}</button>`}).join('')}</div>`:empty('No photos yet. Everyone can add theirs here, so they end up in one place.'))};
 
-V.guide=()=>`<p class="mute">Ask anything about ${esc((S.trip&&S.trip.dest)||'your destination')}: what to see, how to get around, what to eat, local customs. The guide knows your stays and saved places. It can be wrong, so check opening hours and prices yourself. Only you see this conversation.</p><div class="chatwrap">${G.map(m=>`<div class="bub${m.role==='user'?' me':''}">${esc(m.content)||'Thinking…'}</div>`).join('')}</div>`;
+V.guide=()=>(joined()?'':'<div class="card"><button class="btn pri" data-act="join">Join the group to ask the guide</button></div>')+`<p class="mute">Ask anything about ${esc((S.trip&&S.trip.dest)||'your destination')}: what to see, how to get around, what to eat, local customs. The guide knows your stays and saved places. It can be wrong, so check opening hours and prices yourself. Only you see this conversation.</p><div class="chatwrap">${G.map(m=>`<div class="bub${m.role==='user'?' me':''}">${esc(m.content)||'Thinking…'}</div>`).join('')}</div>`;
 
 const WMO=c=>c===0?'Clear':c<=2?'Partly cloudy':c===3?'Overcast':c<=48?'Fog':c<=57?'Drizzle':c<=67?'Rain':c<=77?'Snow':c<=82?'Showers':c<=86?'Snow showers':'Thunderstorm';
 async function loadWx(){const d=S.trip&&S.trip.dest;if(!d||wBusy||(W&&W.dest===d&&Date.now()-W.at<18e5))return;wBusy=true;
@@ -360,7 +377,7 @@ function render(){const r=route(),m=$('#view'),atEnd=m.scrollHeight-m.scrollTop-
   $('#back').hidden=['gate','home','agenda','chat','budget','places'].includes(r);
   $('#tabs').hidden=r==='gate';$('#sync').hidden=r!=='home'||!lastOk;$('#sync').classList.toggle('off',offline);$('#sync span').textContent=lastOk?(offline?'Offline · last update ':'Updated ')+hm(lastOk):'';$('#who').textContent=joined()?nm(uid):'';
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+r));
-  $('#composer').hidden=!((r==='chat'&&joined())||r==='guide');$('#msg').placeholder=r==='guide'?'Ask the guide':'Message the group';
+  $('#composer').hidden=!((r==='chat'||r==='guide')&&joined());$('#msg').placeholder=r==='guide'?'Ask the guide':'Message the group';
   document.body.classList.toggle('maproute',r==='map');$('#mapbox').hidden=r!=='map';
   if(r==='gate'&&was==='gate'&&m.dataset.mode===mode)return;
   m.innerHTML=V[r]();m.dataset.r=r;m.dataset.mode=mode;
@@ -377,13 +394,13 @@ function form(title,fs,save,del){fields=fs;onSave=save;onDel=del||null;const hin
     if(f.t==='textarea')return `<label>${esc(f.l)}<textarea id="${id}" name="${id}">${esc(v)}</textarea></label>`;
     if(f.t==='select')return `<label>${esc(f.l)}<select id="${id}" name="${id}">${f.o.map(o=>`<option value="${esc(o[0])}"${o[0]===v?' selected':''}>${esc(o[1])}</option>`).join('')}</select></label>`;
     if(f.t==='multi')return `<div><div style="font-size:14px;font-weight:500">${esc(f.l)}</div>${f.o.map((o,i)=>`<label class="chk"><input type="checkbox" id="${id}_${i}" name="${id}" value="${esc(o[0])}"${(v||[]).includes(o[0])?' checked':''}>${esc(o[1])}</label>`).join('')}</div>`;
-    return `<label>${esc(f.l)}<input id="${id}" name="${id}" type="${f.t||'text'}" value="${esc(v)}"${f.t==='number'?' step="0.01" min="0" inputmode="decimal"':''}${f.req?' required':''}></label>`}).join('')+(hint?`<div class="mute">${esc(hint.hint)}</div>`:'');
+    return `<label>${esc(f.l)}<input id="${id}" name="${id}" type="${f.t||'text'}" value="${esc(v)}"${f.t==='number'?' step="0.01" min="0" inputmode="decimal"':''}${f.mode?` inputmode="${esc(f.mode)}"`:''}${f.max?` maxlength="${+f.max||0}"`:''}${f.ac?` autocomplete="${esc(f.ac)}"`:''}${f.req?' required':''}></label>`}).join('')+(hint?`<div class="mute">${esc(hint.hint)}</div>`:'');
   openSheet(title,body,`${del?'<button type="button" class="btn bad" data-act="del">Delete</button>':'<span></span>'}<span class="row"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri" id="sv">Save</button></span>`)}
 $('#sf').addEventListener('submit',async e=>{if(!onSave)return;e.preventDefault();const v={};
   fields.forEach(f=>{const id='f_'+f.n;if(f.t==='multi')v[f.n]=[...document.querySelectorAll('[name="'+id+'"]:checked')].map(x=>x.value);
     else{const x=$('#'+id).value;v[f.n]=f.t==='number'?(parseFloat(x)||0):x.trim()}});
   const b=$('#sv');b.disabled=true;try{await onSave(v);$('#sheet').close()}catch(err){$('#serr').textContent=whyNot(err)}b.disabled=false});
-const whyNot=e=>e&&e.code==='x'?e.message:e&&e.code==='too_big'?'That is too large to save.':e&&e.code==='bad_code'?'The trip code is no longer valid. Reload the page.':'Not saved. Check your connection and try again.';
+const whyNot=e=>e&&e.code==='x'?e.message:e&&e.code==='too_big'?'That is too large to save.':e&&e.code==='bad_code'?'The trip code is no longer valid. Reload the page.':e&&e.code==='locked'?'Too many tries. Wait '+waitText(e)+' and try again.':e&&e.code==='bad_pin'?'That PIN is not right.':e&&e.code==='weak_pin'?'Use a PIN of 4 to 6 digits.':e&&e.code==='name_taken'?'That name is already on the trip. Pick it from the list and enter the PIN.':e&&e.code==='need_member'?'Join the group first, so this is saved under your name.':e&&e.code==='forbidden'?'You can only change your own.':e&&e.code==='weak_code'?'That trip code is too easy to guess.':'Not saved. Check your connection and try again.';
 const stop=msg=>{const e=new Error(msg);e.code='x';return e};
 
 /* ---------- forms per collection ---------- */
@@ -398,7 +415,7 @@ const F={
 };
 const NAMES={flights:'flight',stays:'stay',events:'agenda item',chores:'chore',expenses:'expense',places:'place',polls:'poll'};
 async function locate(d){const dest=(S.trip&&S.trip.dest)||'',q=d.address||d.name;const g=(await geo(q+(dest?', '+dest:'')))||(await geo(q));d.lat=g?g.lat:null;d.lon=g?g.lon:null}
-function openEdit(col,id,preset){const item=id?S[col].find(x=>x.id===id):(preset||{});if(!item)return;
+function openEdit(col,id,preset){if(needJoin())return;const item=id?S[col].find(x=>x.id===id):(preset||{});if(!item)return;
   if(col==='expenses'&&!Object.keys(S.members).length)return info('Join first','<p>Expenses are split between people who have joined. Tap Join the group on the Today screen first.</p>');
   form((id?'Edit ':'Add ')+NAMES[col],F[col](item),async v=>{const d={...item,...v};delete d.id;
     if(col==='polls'&&!id){d.options=(v.opts||'').split('\n').map(s=>s.trim()).filter(Boolean).slice(0,12);delete d.opts;d.votes={};if(d.options.length<2)throw stop('Add at least two options, one per line.')}
@@ -407,17 +424,14 @@ function openEdit(col,id,preset){const item=id?S[col].find(x=>x.id===id):(preset
     await db.collection(col).doc(id||undefined).set(d)},id?()=>db.collection(col).doc(id).delete():null)}
 
 /* ---------- AI ---------- */
-function ctx(){const t=S.trip||{};return `You are the travel guide for a group trip. Be brief and practical, plain text only, no markdown. You have no live data (today's weather, opening hours, prices): say so when it matters.
-Trip: ${t.name||''}. Destination: ${t.dest||'unknown'}. Dates: ${t.start||'?'} to ${t.end||'?'}. Group size: ${Object.keys(S.members).length||'unknown'}.
-Stays: ${S.stays.map(s=>s.name+' ('+(s.address||'')+')').join('; ')||'none saved'}.
-Saved places: ${S.places.map(p=>p.name).join('; ')||'none'}.`}
-const aiWhy=e=>e&&e.code==='no_ai'?'The AI guide is not switched on yet. The README in the GitHub repo explains how.':'The guide could not answer just now. Try again in a minute.';
-async function ask(q){if(busy)return;busy=true;G.push({role:'user',content:q},{role:'assistant',content:''});render();const last=G[G.length-1];
-  try{last.content=(await api('POST','/api/ai',{system:ctx(),messages:G.slice(0,-1)})).text||'No answer.'}catch(e){last.content=aiWhy(e)}
+const aiWhy=e=>e&&e.code==='no_ai'?'The AI guide is not switched on yet. The README in the GitHub repo explains how.':e&&e.code==='slow_down'?'The guide needs a short rest. Try again in '+waitText(e)+'.':e&&e.code==='need_member'?'Join the group first. The guide is for people on the trip.':'The guide could not answer just now. Try again in a minute.';
+async function ask(q){if(busy||!joined())return;const question=String(q||'').trim().slice(0,1200);if(!question)return;busy=true;G.push({role:'user',content:question},{role:'assistant',content:''});render();const last=G[G.length-1];
+  const history=G.slice(0,-2).filter(m=>m.content).slice(-6).map(m=>({role:m.role==='assistant'?'assistant':'user',content:String(m.content).slice(0,1200)}));
+  try{last.content=(await api('POST','/api/ai',{question,history})).text||'No answer.'}catch(e){last.content=aiWhy(e)}
   busy=false;schedule()}
-async function ideas(){if(busy)return;const d=S.trip&&S.trip.dest;if(!d)return info('Set a destination first','<p>The guide needs to know where you are going. Set it under Today.</p>');
+async function ideas(){if(busy)return;if(needJoin())return;const d=S.trip&&S.trip.dest;if(!d)return info('Set a destination first','<p>The guide needs to know where you are going. Set it under Today.</p>');
   busy=true;info('Ideas for '+d,'<p class="mute">Thinking…</p>');
-  try{const r=await api('POST','/api/ai',{system:ctx(),messages:[{role:'user',content:'Suggest 6 things for this group at the destination that are not in the saved places: a mix of sights, activities and food. Answer with only a JSON array of objects with keys name, kind (one of "todo","sight","food"), address (area or street), note (one sentence why).'}]});
+  try{const r=await api('POST','/api/ai',{purpose:'ideas'});
     const a=JSON.parse(r.text.slice(r.text.indexOf('['),r.text.lastIndexOf(']')+1)).slice(0,8);window._ideas=a;
     $('#sb').innerHTML=a.map((p,i)=>`<div class="card"><span class="tag">${esc(KINDS[p.kind]||'Place')}</span><h3 style="margin-top:6px">${esc(p.name)}</h3><div class="mute">${esc(p.address||'')}</div><div>${esc(p.note||'')}</div><button type="button" class="btn sm" style="margin-top:6px" data-act="addidea" data-i="${i}">Add to places</button></div>`).join('')+'<div class="mute">Suggested by the AI guide. Check details before you go.</div>'}
   catch(e){$('#sb').innerHTML='<p>'+esc(aiWhy(e))+'</p>'}busy=false}
@@ -431,7 +445,7 @@ $('#pick').addEventListener('change',async e=>{const fs=[...e.target.files];e.ta
 
 /* ---------- actions ---------- */
 const TUT=[['One place for the whole trip','Everything the group needs lives here: flights, stays, agenda, money, chores and photos. Whatever one person adds, everyone sees within a few seconds.'],
-  ['Say who you are','On Today, tap Join the group and type your name. After that, expenses and chores can be put on you, and your votes and messages carry your name.'],
+  ['Say who you are','On Today, tap Join the group, type your name and choose a PIN of 4 to 6 digits. On a new phone, pick your name and type the same PIN. That way nobody else can speak or vote as you.'],
   ['The bar at the bottom','Today, Agenda, Chat, Budget and Places are one tap away. Everything else opens from the Trip list on Today. The Today button at the top brings you back.'],
   ['Agree and divide','Polls settle group decisions. Corvee divides the chores. Budget keeps track of who paid and tells you who owes whom at the end.'],
   ['Finding your way','Stays and places appear as pins on the map. Each has a Google Maps and a Waze button that opens the route on your phone.'],
@@ -439,46 +453,53 @@ const TUT=[['One place for the whole trip','Everything the group needs lives her
 function tut(i){onSave=null;fields=[];const t=TUT[i];openSheet(t[0],`<p>${t[1]}</p><div class="mute">Step ${i+1} of ${TUT.length}</div>`,i<TUT.length-1?`<button type="button" class="btn" data-act="close">Skip</button><button type="button" class="btn pri" data-act="tut" data-i="${i+1}">Next</button>`:'<span></span><button class="btn pri" value="close">Got it</button>')}
 const needJoin=()=>{if(joined())return false;A.join();return true};
 const gerr=t=>{const e=$('#g_err');if(e)e.textContent=t};
+const WORDS='acorn alder amber anchor apple apricot arcade arrow atlas aurora badger bamboo banjo basil beacon berry birch blaze bloom breeze brook cabin camel candle canyon cedar cello cherry citrus cloud clover cobalt comet coral creek cricket daisy delta dune eagle ember fable falcon fern finch flint forest frost garden ginger glade glen goose harbor hazel heron honey horizon iris island ivory jade jasmine juniper kettle lagoon lantern lark lemon lilac linen lotus lunar maple marble meadow melon meteor mint mist mocha moss nectar north olive onyx orchid otter panda papaya peach pebble pepper petal piano pine plum poppy quartz rabbit radar raven reef river robin rocket saffron sage sand sierra silk slate sparrow spring spruce stone storm summer swan tango temple thistle timber topaz trail tulip turtle valley velvet violet walnut willow winter wren yarrow zephyr'.split(' ');
+function suggestCode(){const pick=()=>WORDS[crypto.getRandomValues(new Uint32Array(1))[0]%WORDS.length],w=[];while(w.length<4){const x=pick();if(!w.includes(x))w.push(x)}return w.join('-')+'-'+String(crypto.getRandomValues(new Uint32Array(1))[0]%100).padStart(2,'0')}
+function pinOf(v){const pin=String(v.pin||'').replace(/\s/g,'');if(!/^\d{4,6}$/.test(pin))throw stop('Use a PIN of 4 to 6 digits.');return pin}
+async function adopt(r){uid=r.id;memberToken=r.token;ls.set('th_uid',uid);ls.set('th_member',memberToken);await sync();schedule()}
 const A={
   retry:()=>boot(),
-  gsetup:async()=>{const c=$('#g_code').value.trim();if(c.length<6)return gerr('Use at least 6 characters.');try{await api('POST','/api/setup',{code:c});code=c;ls.set('th_code',c);start()}catch(e){gerr(e.code==='already_setup'?'Someone just created the trip. Reload the page and enter their code.':'That did not work. Try again.')}},
-  gcode:async()=>{code=$('#g_code').value.trim();try{await api('GET','/api/check');ls.set('th_code',code);start()}catch(e){code=null;gerr(e.code==='bad_code'?'That code is not right. Check with your group.':'Could not check the code. Try again.')}},
+  suggest:()=>{const i=$('#g_code');if(i){i.value=suggestCode();i.focus()}},
+  gsetup:async()=>{const c=$('#g_code').value.trim();if(c.length<12)return gerr('Use at least 12 characters, or tap Suggest a code.');const prev=code;code=c;tripToken=null;try{await api('POST','/api/setup',{code:c});ls.set('th_code',c);gateErr='';start()}catch(e){code=prev;gerr(e.code==='weak_code'?'Make it harder to guess: at least 12 characters and a number, or tap Suggest a code.':e.code==='already_setup'?'Someone just created the trip. Reload the page and enter their code.':e.code==='locked'?'Too many tries. Wait '+waitText(e)+' and try again.':'That did not work. Try again.')}},
+  gcode:async()=>{const c=$('#g_code').value.trim();if(!c)return gerr('Type the trip code.');const prev=code;code=c;tripToken=null;try{await api('GET','/api/check');ls.set('th_code',code);gateErr='';start()}catch(e){code=prev;gerr(e.code==='locked'?'Too many tries from this phone. Wait '+waitText(e)+', then try again.':e.code==='bad_code'?'That code is not right. Check with your group.':'Could not check the code. Try again.')}},
   edit:d=>openEdit(d.col,d.id,d.date?{date:d.date}:null),
   close:()=>$('#sheet').close(),
   del:async(d,el)=>{if(el.dataset.sure){try{await onDel();$('#sheet').close()}catch(e){$('#serr').textContent=whyNot(e)}}else{el.dataset.sure=1;el.textContent='Tap again to delete'}},
-  trip:()=>{const t=S.trip||{};form('The trip',[{n:'name',l:'Trip name',v:t.name,req:1},{n:'dest',l:'Destination (city first, for example Lisbon, Portugal)',v:t.dest},{n:'start',l:'First day',t:'date',v:t.start},{n:'end',l:'Last day',t:'date',v:t.end},{n:'currency',l:'Currency for expenses',t:'select',o:['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','TRY','MAD','THB','IDR','JPY','AUD','CAD','ZAR'].map(c=>[c,c]),v:t.currency||'EUR'}],v=>db.doc('trip/main').set({...t,...v}))},
-  join:()=>{const ms=memberOpts();form('Who are you?',[...(ms.length?[{n:'who',l:'Already in the list?',t:'select',o:[['','No, I am new'],...ms],v:''}]:[]),{n:'nick',l:'Your name (if you are new)',v:''}],async v=>{
-    if(v.who){uid=v.who}else{if(!v.nick)throw stop('Type your name, or pick yourself from the list.');uid=nid();await db.doc('members/'+uid).set({nick:v.nick.slice(0,40),ts:Date.now()})}ls.set('th_uid',uid);schedule()})},
-  leave:(d,el)=>{if(!el.dataset.sure){el.dataset.sure=1;el.textContent='Tap again to sign out';return}ls.set('th_code',null);ls.set('th_uid',null);location.reload()},
+  trip:()=>{if(needJoin())return;const t=S.trip||{};form('The trip',[{n:'name',l:'Trip name',v:t.name,req:1},{n:'dest',l:'Destination (city first, for example Lisbon, Portugal)',v:t.dest},{n:'start',l:'First day',t:'date',v:t.start},{n:'end',l:'Last day',t:'date',v:t.end},{n:'currency',l:'Currency for expenses',t:'select',o:['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','TRY','MAD','THB','IDR','JPY','AUD','CAD','ZAR'].map(c=>[c,c]),v:t.currency||'EUR'}],v=>db.doc('trip/main').set({...t,...v}))},
+  join:()=>{const ms=memberOpts();form('Who are you?',[...(ms.length?[{n:'who',l:'Already in the list?',t:'select',o:[['','No, I am new'],...ms],v:''}]:[]),{n:'nick',l:'Your name (if you are new)',v:''},{n:'pin',l:'PIN (4 to 6 digits)',t:'password',mode:'numeric',max:6,ac:'off',hint:'A PIN keeps your name yours. New here? Choose one. Already listed? Type yours. If your name has no PIN yet, the number you type now becomes yours.'}],async v=>{
+    const pin=pinOf(v);if(v.who)await adopt(await api('POST','/api/claim',{id:v.who,pin}));else{if(!v.nick)throw stop('Type your name, or pick yourself from the list.');await adopt(await api('POST','/api/join',{nick:v.nick,pin}))}})},
+  pin:()=>{if(!uid||!S.members[uid])return A.join();const set=!S.members[uid].pinSet;form(set?'Choose your PIN':'Your PIN',[{n:'pin',l:set?'Choose a PIN (4 to 6 digits)':'PIN for '+nm(uid),t:'password',mode:'numeric',max:6,ac:'off',hint:set?'You will need this PIN to be you on a new phone.':'The same PIN you chose before.'}],async v=>{await adopt(await api('POST','/api/claim',{id:uid,pin:pinOf(v)}))})},
+  resetpin:()=>{if(!joined()||S.members[uid].role!=='admin')return;const ms=memberOpts().filter(x=>x[0]!==uid);if(!ms.length)return info('Forgot PIN','<p>Nobody else has joined yet.</p>');form('Forgot PIN',[{n:'who',l:'Who needs a new PIN?',t:'select',o:ms},{n:'ok',l:'Type RESET to confirm',hint:'They choose a new PIN the next time they open the app.'}],async v=>{if(v.ok!=='RESET')throw stop('Type RESET in capitals to confirm.');await api('POST','/api/members/reset-pin',{id:v.who});await sync()})},
+  leave:(d,el)=>{if(!el.dataset.sure){el.dataset.sure=1;el.textContent='Tap again to sign out';return}ls.set('th_code',null);ls.set('th_uid',null);ls.set('th_token',null);ls.set('th_member',null);location.reload()},
   copy:async(d,el)=>{try{await navigator.clipboard.writeText(location.origin);el.textContent='Link copied'}catch(e){info('Link to share','<p>'+esc(location.origin)+'</p>')}},
-  note:d=>form('Note for '+fd(d.date),[{n:'text',l:'Note',t:'textarea',v:S.notes[d.date]||''}],v=>v.text?db.doc('daynotes/'+d.date).set({text:v.text,by:uid}):db.doc('daynotes/'+d.date).delete()),
+  note:d=>{if(needJoin())return;form('Note for '+fd(d.date),[{n:'text',l:'Note',t:'textarea',v:S.notes[d.date]||''}],v=>v.text?db.doc('daynotes/'+d.date).set({text:v.text,by:uid}):db.doc('daynotes/'+d.date).delete())},
   wk:d=>{wk=new Date(weekBase());wk.setDate(wk.getDate()+(+d.d));render()},
   pf:d=>{placeFilter=d.k;render()},
-  vote:d=>{if(!needJoin())db.collection('polls').doc(d.id).update({votes:{[uid]:+d.i}}).catch(()=>{})},
-  like:d=>{if(needJoin())return;const p=S.places.find(x=>x.id===d.id);if(p)db.collection('places').doc(d.id).update({likes:{[uid]:!(p.likes&&p.likes[uid])}}).catch(()=>{})},
-  take:d=>db.collection('chores').doc(d.id).update({who:uid}).catch(()=>{}),
-  done:d=>{const c=S.chores.find(x=>x.id===d.id);if(c)db.collection('chores').doc(d.id).update({done:!c.done}).catch(()=>{})},
-  spread:async()=>{const ks=Object.keys(S.members),cnt={};ks.forEach(k=>cnt[k]=0);S.chores.forEach(c=>{if(c.who in cnt)cnt[c.who]++});
+  vote:d=>{if(!needJoin())db.collection('polls').doc(d.id).update({votes:{[uid]:+d.i}}).catch(e=>banner(whyNot(e)))},
+  like:d=>{if(needJoin())return;const p=S.places.find(x=>x.id===d.id);if(p)db.collection('places').doc(d.id).update({likes:{[uid]:!(p.likes&&p.likes[uid])}}).catch(e=>banner(whyNot(e)))},
+  take:d=>{if(!needJoin())db.collection('chores').doc(d.id).update({who:uid}).catch(e=>banner(whyNot(e)))},
+  done:d=>{if(needJoin())return;const c=S.chores.find(x=>x.id===d.id);if(c)db.collection('chores').doc(d.id).update({done:!c.done}).catch(e=>banner(whyNot(e)))},
+  spread:async()=>{if(needJoin())return;const ks=Object.keys(S.members),cnt={};ks.forEach(k=>cnt[k]=0);S.chores.forEach(c=>{if(c.who in cnt)cnt[c.who]++});
     for(const c of S.chores.filter(c=>!c.who)){const k=ks.sort((a,b)=>cnt[a]-cnt[b])[0];cnt[k]++;try{await db.collection('chores').doc(c.id).update({who:k})}catch(e){}}},
   pick:()=>{if(!needJoin())$('#pick').click()},
-  photo:d=>{const p=S.photos.find(x=>x.id===d.id);if(!p||!/^[\w-]+$/.test(p.asset||''))return;info('Photo',`<img alt="" src="/api/photos/${p.asset}"><div class="mute">Added by ${esc(nm(p.by))}</div>${p.by===uid?`<button type="button" class="btn bad sm" data-act="delphoto" data-id="${esc(p.id)}">Delete my photo</button>`:''}`)},
-  delphoto:async(d,el)=>{if(!el.dataset.sure){el.dataset.sure=1;el.textContent='Tap again to delete';return}const p=S.photos.find(x=>x.id===d.id);if(!p)return;try{await db.collection('photos').doc(p.id).delete();api('DELETE','/api/photos/'+p.asset).catch(()=>{})}catch(e){}$('#sheet').close()},
+  photo:d=>{const p=S.photos.find(x=>x.id===d.id);if(!p||!/^[\w-]+$/.test(p.asset||''))return;const src=photoUrl(p.asset),can=joined()&&(p.by===uid||S.members[uid].role==='admin');info('Photo',`${src?`<img alt="" referrerpolicy="no-referrer" src="${src}">`:'<p class="mute">This photo is still loading.</p>'}<div class="mute">Added by ${esc(nm(p.by))}</div>${can?`<button type="button" class="btn bad sm" data-act="delphoto" data-id="${esc(p.id)}">${p.by===uid?'Delete my photo':'Delete this photo'}</button>`:''}`)},
+  delphoto:async(d,el)=>{if(!el.dataset.sure){el.dataset.sure=1;el.textContent='Tap again to delete';return}const p=S.photos.find(x=>x.id===d.id);if(!p)return;try{await db.collection('photos').doc(p.id).delete();await api('DELETE','/api/photos/'+p.asset)}catch(e){el.textContent=whyNot(e);return}$('#sheet').close()},
   ideas,
-  addidea:async(d,el)=>{const p=(window._ideas||[])[+d.i];if(!p)return;el.disabled=true;const x={name:String(p.name||'').slice(0,120),kind:KINDS[p.kind]?p.kind:'todo',address:String(p.address||'').slice(0,200),note:String(p.note||'').slice(0,400),by:uid,ts:Date.now()};
+  addidea:async(d,el)=>{if(needJoin())return;const p=(window._ideas||[])[+d.i];if(!p)return;el.disabled=true;const x={name:String(p.name||'').slice(0,120),kind:KINDS[p.kind]?p.kind:'todo',address:String(p.address||'').slice(0,200),note:String(p.note||'').slice(0,400),by:uid,ts:Date.now()};
     try{await locate(x);await db.collection('places').add(x);el.textContent='Added'}catch(e){el.textContent='Not added'}},
   tut:d=>tut(+(d.i||0))
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(el&&A[el.dataset.act]&&!el.disabled){e.preventDefault();A[el.dataset.act](el.dataset,el)}});
 $('#composer').addEventListener('submit',e=>{e.preventDefault();const i=$('#msg'),t=i.value.trim();if(!t)return;
-  if(route()==='guide'){if(busy)return;i.value='';ask(t)}
+  if(route()==='guide'){if(busy)return;if(!joined()){needJoin();return}i.value='';ask(t)}
   else if(joined()){i.value='';db.collection('chat').add({text:t.slice(0,2000),by:uid,ts:Date.now()}).catch(err=>{i.value=t;banner(whyNot(err))})}});
 
 /* ---------- start ---------- */
-function start(){mode='app';render();sync().then(()=>{if(!ls.get('th_tut')){ls.set('th_tut','1');tut(0)}})}
+function start(){mode='app';gateErr='';render();sync().then(()=>{if(uid&&S.members[uid]&&!memberToken){A.pin();return}if(!ls.get('th_tut')){ls.set('th_tut','1');tut(0)}})}
 async function boot(){mode='load';render();
-  try{const st=await api('GET','/api/state');if(!st.setup)mode='setup';else if(!code)mode='code';else return start()}
-  catch(e){mode=e.code==='no_db'?'nodb':'down'}
-  render()}
+  try{const st=await api('GET','/api/state');if(!st.setup){mode='setup';render();return}if(!code&&!tripToken){mode='code';render();return}
+    if(!tripToken){await api('GET','/api/check');if(!ls.get('th_code')&&code)ls.set('th_code',code)}start()}
+  catch(e){if(e.code==='bad_code'){code=null;tripToken=null;ls.set('th_code',null);ls.set('th_token',null);gateErr='That code is not right. Check with your group.';mode='code'}else if(e.code==='locked'){gateErr='Too many tries from this phone. Wait '+waitText(e)+', then try again.';mode='code'}else mode=e.code==='no_db'?'nodb':'down';render()}}
 boot();
 </script>
 </body>
