@@ -491,7 +491,7 @@ async function aiQuota(db, memberId) {
 }
 
 // Google Gemini (secret GEMINI_API_KEY, paid tier: the free tier is not allowed for EU users).
-// GEMINI_MODEL can pin a model; default is Google's alias for the newest Flash.
+// GEMINI_MODEL can pin a model; default is Google's alias for the newest Flash-Lite (fast).
 async function askGemini(env, system, messages) {
   const contents = [];
   for (const m of messages) {
@@ -500,7 +500,7 @@ async function askGemini(env, system, messages) {
     contents.push({ role, parts: [{ text: String(m.content || '') }] });
   }
   if (!contents.length) return null;
-  const model = env.GEMINI_MODEL || 'gemini-flash-latest';
+  const model = env.GEMINI_MODEL || 'gemini-flash-lite-latest';
   // Speed: newer Flash models "think" before answering (default medium). Travel questions
   // don't need that, so ask for low thinking. GEMINI_THINKING can override (low/medium/high).
   // 'low' is used, not 'minimal': the newest Flash models don't accept 'minimal'.
@@ -543,7 +543,7 @@ async function askAI(env, system, messages) {
         // Save the last reason in the database (meta key ai_last_error) so it can be read without the Worker log.
         try {
           if (env.DB) await env.DB.prepare("INSERT INTO meta(k,v) VALUES('ai_last_error',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v")
-            .bind(JSON.stringify({ at: new Date().toISOString(), model: env.GEMINI_MODEL || 'gemini-flash-latest', why: String(why).slice(0, 300) })).run();
+            .bind(JSON.stringify({ at: new Date().toISOString(), model: env.GEMINI_MODEL || 'gemini-flash-lite-latest', why: String(why).slice(0, 300) })).run();
         } catch (e2) {}
       }
     }
