@@ -192,7 +192,17 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
 /* ---------- helpers ---------- */
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const pd=s=>{const a=String(s).slice(0,10).split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
-const today=()=>iso(new Date());
+/* time zones: flights are typed in airport-local time; depTz/arrTz say which zone. trip.tz = destination zone */
+const TZS=[['Europe/Amsterdam','Amsterdam, Brussels, Paris, Frankfurt'],['Europe/London','London'],['Europe/Istanbul','Istanbul'],['Asia/Dubai','Dubai, Abu Dhabi'],['Asia/Qatar','Doha'],['Asia/Kolkata','India'],['Asia/Bangkok','Bangkok'],['Asia/Jakarta','Jakarta (WIB)'],['Asia/Kuala_Lumpur','Kuala Lumpur'],['Asia/Singapore','Singapore'],['Asia/Makassar','Bali, Lombok (WITA)'],['Asia/Hong_Kong','Hong Kong'],['Asia/Shanghai','China'],['Asia/Tokyo','Tokyo'],['Australia/Perth','Perth'],['Australia/Sydney','Sydney']];
+const tzOk=z=>{if(!z)return false;try{new Intl.DateTimeFormat('en',{timeZone:z});return true}catch(e){return false}};
+const tzParts=(z,ms)=>{const p={};new Intl.DateTimeFormat('en-US',{timeZone:z,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date(ms)).forEach(x=>p[x.type]=x.value);return p};
+const tzOff=(z,ms)=>{const p=tzParts(z,ms);return Math.round((Date.UTC(+p.year,p.month-1,+p.day,+p.hour%24,+p.minute)-Math.floor(ms/6e4)*6e4)/6e4)};
+const at=(s,z)=>{if(!s)return NaN;const a=String(s).slice(0,16).split(/[-T:]/).map(Number);if(!tzOk(z))return new Date(a[0],a[1]-1,a[2],a[3]||0,a[4]||0).getTime();const g=Date.UTC(a[0],a[1]-1,a[2],a[3]||0,a[4]||0);return g-tzOff(z,g-tzOff(z,g)*6e4)*6e4};
+const tzAb=(z,ms)=>{if(!tzOk(z))return '';if(z==='Asia/Makassar')return 'WITA';if(z==='Asia/Jakarta')return 'WIB';const o=tzOff(z,ms||Date.now());if(z==='Europe/Amsterdam')return o===120?'CEST':'CET';if(z==='Europe/London')return o===60?'BST':'GMT';const a=Math.abs(o);return 'UTC'+(o<0?'-':'+')+Math.floor(a/60)+(a%60?':'+String(a%60).padStart(2,'0'):'')};
+const tripTz=()=>S.trip&&tzOk(S.trip.tz)?S.trip.tz:'';
+const today=()=>{const z=tripTz();if(!z)return iso(new Date());const p=tzParts(z,Date.now());return p.year+'-'+p.month+'-'+p.day};
+const fz=(s,z)=>s?fdt(s)+(tzOk(z)?' '+tzAb(z,at(s,z)):''):'';
+const left=ms=>{const m=Math.round((ms-Date.now())/6e4);if(m<60)return 'Leaves in '+Math.max(m,0)+' min';const h=Math.floor(m/60);if(h<48)return 'Leaves in '+h+' h'+(m%60?' '+m%60+' min':'');return 'Leaves in '+Math.round(h/24)+' days'};
 const monday=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()-((x.getDay()+6)%7));return x};
 const fd=(s,o)=>{try{return pd(s).toLocaleDateString(undefined,o||{weekday:'short',day:'numeric',month:'short'})}catch(e){return s}};
 const fdt=s=>s?fd(s)+(s.length>10?', '+s.slice(11,16):''):'';
@@ -260,11 +270,12 @@ V.home=()=>{const t=S.trip;let h='';
     h+=`<div class="card"><div class="row sp"><span class="lbl" style="margin:0">${esc(t.name||'Our trip')}</span><button class="btn sm" data-act="trip">Edit</button></div>
       ${t.start?`<div class="row" style="align-items:baseline;gap:10px;margin-top:6px">${big!==''?`<span class="cnt num">${esc(big)}</span>`:''}<span style="font-size:19px">${esc(sub)}</span></div>`:'<p class="mute">Dates to be set.</p>'}
       <div class="mute" style="margin-top:4px">${esc(t.dest||'')}${t.dest&&t.start?' · ':''}${t.start?esc(fd(t.start,{day:'numeric',month:'long'})):''}${t.end?' – '+esc(fd(t.end,{day:'numeric',month:'long',year:'numeric'})):''}</div></div>`}
-  const now=iso(new Date())+'T'+new Date().toTimeString().slice(0,5),nf=S.flights.filter(f=>f.dep&&f.dep>=now).sort((a,b)=>a.dep<b.dep?-1:1)[0];
-  if(nf)h+=`<a class="card" href="#flights" style="text-decoration:none;color:inherit"><span class="lbl">Next up · Flight ${esc(nf.code||'')}</span>
-    <div class="fl"><div><span class="mute">${esc(nf.from||'?')}</span><b class="num">${esc(nf.dep.slice(11,16)||'–')}</b><span class="mute" style="font-size:12px">${esc(fd(nf.dep))}</span></div><hr>
-    <div><span class="mute">${esc(nf.to||'?')}</span><b class="num">${esc((nf.arr||'').slice(11,16)||'–')}</b><span class="mute" style="font-size:12px">${nf.arr?esc(fd(nf.arr)):''}</span></div></div>
-    <div class="mute" style="font-size:12px;margin-top:8px">Local time at each airport</div></a>`;
+  const nx=S.flights.map(f=>({f,ms:at(f.dep,f.depTz)})).filter(x=>x.ms>Date.now()).sort((a,b)=>a.ms-b.ms)[0];
+  if(nx){const nf=nx.f,az=tzOk(nf.arrTz)&&nf.arr?' · '+tzAb(nf.arrTz,at(nf.arr,nf.arrTz)):'';
+    h+=`<a class="card" href="#flights" style="text-decoration:none;color:inherit"><span class="lbl">Next up · Flight ${esc(nf.code||'')}</span>
+    <div class="fl"><div><span class="mute">${esc(nf.from||'?')}</span><b class="num">${esc(nf.dep.slice(11,16)||'–')}</b><span class="mute" style="font-size:12px">${esc(fd(nf.dep))}${tzOk(nf.depTz)?' · '+esc(tzAb(nf.depTz,nx.ms)):''}</span></div><hr>
+    <div><span class="mute">${esc(nf.to||'?')}</span><b class="num">${esc((nf.arr||'').slice(11,16)||'–')}</b><span class="mute" style="font-size:12px">${nf.arr?esc(fd(nf.arr)+az):''}</span></div></div>
+    <div class="mute" style="font-size:12px;margin-top:8px">${tzOk(nf.depTz)?esc(left(nx.ms))+' · local time at each airport':'Local time at each airport · time zone not set'}</div></a>`}
   const myCh=joined()?S.chores.filter(c=>c.who===uid&&!c.done).length:0,open=joined()?S.polls.filter(p=>!(p.votes&&uid in p.votes)):[],bal=joined()?(balances()[uid]||0):0;
   if(t&&t.dest)loadWx();const wx=W&&t&&W.dest===t.dest&&!W.err&&W.cur;
   h+=`<div class="hub"><a class="tile" href="#weather"><b style="color:var(--warm)">Weather${wx?' · '+esc(W.place.split(',')[0]):''}</b>${wx?`<span class="big num">${Math.round(W.cur.temperature_2m)}°</span><span>${WMO(W.cur.weather_code)}</span>`:'<span>Live forecast</span>'}</a>
@@ -281,12 +292,12 @@ V.home=()=>{const t=S.trip;let h='';
   return h};
 
 function dayItems(d){const a=[];
-  S.flights.forEach(f=>{if(f.dep&&f.dep.slice(0,10)===d)a.push({t:f.dep.slice(11,16),x:`Flight ${f.code||''} ${f.from||''} → ${f.to||''}`,g:'Flight'})});
+  S.flights.forEach(f=>{if(f.dep&&f.dep.slice(0,10)===d)a.push({t:f.dep.slice(11,16),x:`Flight ${f.code||''} ${f.from||''} → ${f.to||''}${tzOk(f.depTz)?' · times '+tzAb(f.depTz,at(f.dep,f.depTz)):''}`,g:'Flight'})});
   S.stays.forEach(s=>{if(s.checkin===d)a.push({t:'',x:'Check in: '+(s.name||''),g:'Stay'});if(s.checkout===d)a.push({t:'',x:'Check out: '+(s.name||''),g:'Stay'})});
   S.chores.forEach(c=>{if(c.day===d)a.push({t:'',x:(c.task||'')+(c.who?' ('+nm(c.who)+')':''),g:'Chore'})});
   S.events.forEach(e=>{if(e.date===d)a.push({t:e.time||'',x:e.title||'',n:e.note,id:e.id})});
   return a.sort((p,q)=>(p.t||'99')<(q.t||'99')?-1:1)}
-function weekBase(){if(wk)return wk;let b=new Date();if(S.trip&&S.trip.start&&pd(S.trip.start)>b)b=pd(S.trip.start);return monday(b)}
+function weekBase(){if(wk)return wk;let b=pd(today());if(S.trip&&S.trip.start&&pd(S.trip.start)>b)b=pd(S.trip.start);return monday(b)}
 V.agenda=()=>{const base=weekBase(),days=[...Array(7)].map((_,i)=>{const x=new Date(base);x.setDate(x.getDate()+i);return iso(x)});
   let h=`<div class="row sp"><button class="btn sm" data-act="wk" data-d="-7">Earlier</button><b class="num">${esc(fd(days[0],{day:'numeric',month:'short'}))} to ${esc(fd(days[6],{day:'numeric',month:'short'}))}</b><button class="btn sm" data-act="wk" data-d="7">Later</button></div>`;
   days.forEach(d=>{const its=dayItems(d),inTrip=S.trip&&S.trip.start&&d>=S.trip.start&&(!S.trip.end||d<=S.trip.end);
@@ -308,7 +319,8 @@ V.budget=()=>{const b=balances(),tot=S.expenses.reduce((s,e)=>s+(+e.amount||0),0
 
 V.flights=()=>addBtn('flights','Add flight')+(S.flights.length?[...S.flights].sort((a,b)=>(a.dep||'')<(b.dep||'')?-1:1).map(f=>`<div class="card"><div class="row sp"><span class="tag y">${esc(f.code||'Flight')}</span>${editBtn('flights',f.id)}</div>
   <p class="big" style="margin-top:8px">${esc(f.from||'?')} → ${esc(f.to||'?')}</p>
-  <div class="num">Departs ${esc(fdt(f.dep)||'not set')}</div><div class="num">Arrives ${esc(fdt(f.arr)||'not set')}</div>
+  <div class="num">Departs ${esc(fz(f.dep,f.depTz)||'not set')}</div><div class="num">Arrives ${esc(fz(f.arr,f.arrTz)||'not set')}</div>
+  ${(f.dep&&!tzOk(f.depTz))||(f.arr&&!tzOk(f.arrTz))?'<div class="mute" style="font-size:12px">Time zone not set. Tap Edit to add it.</div>':''}
   ${f.who?`<div class="mute">On board: ${esc(f.who)}</div>`:''}${f.ref?`<div class="mute">Booking: ${esc(f.ref)}</div>`:''}${f.note?`<div class="mute pre">${esc(f.note)}</div>`:''}
   ${f.code?`<div class="row" style="margin-top:8px"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('flight status '+f.code)}">Live flight status</a></div>`:''}</div>`).join(''):empty('No flights yet. Add each flight once, with who is on it, so everyone sees the same times.'));
 
@@ -405,7 +417,7 @@ const stop=msg=>{const e=new Error(msg);e.code='x';return e};
 
 /* ---------- forms per collection ---------- */
 const F={
-  flights:i=>[{n:'code',l:'Flight number',v:i.code,req:1},{n:'from',l:'From',v:i.from},{n:'to',l:'To',v:i.to},{n:'dep',l:'Departs',t:'datetime-local',v:i.dep},{n:'arr',l:'Arrives',t:'datetime-local',v:i.arr},{n:'who',l:'Who is on it',v:i.who},{n:'ref',l:'Booking reference',v:i.ref},{n:'note',l:'Note',t:'textarea',v:i.note}],
+  flights:i=>[{n:'code',l:'Flight number',v:i.code,req:1},{n:'from',l:'From',v:i.from},{n:'to',l:'To',v:i.to},{n:'dep',l:'Departs (local time at that airport)',t:'datetime-local',v:i.dep},{n:'depTz',l:'Departure time zone',t:'select',o:[['','Not set']].concat(TZS),v:i.depTz||''},{n:'arr',l:'Arrives (local time at that airport)',t:'datetime-local',v:i.arr},{n:'arrTz',l:'Arrival time zone',t:'select',o:[['','Not set']].concat(TZS),v:i.arrTz||''},{n:'who',l:'Who is on it',v:i.who},{n:'ref',l:'Booking reference',v:i.ref},{n:'note',l:'Note',t:'textarea',v:i.note}],
   stays:i=>[{n:'name',l:'Name',v:i.name,req:1},{n:'address',l:'Address',v:i.address},{n:'checkin',l:'Check in',t:'date',v:i.checkin},{n:'checkout',l:'Check out',t:'date',v:i.checkout},{n:'ref',l:'Booking reference',v:i.ref},{n:'link',l:'Booking page (https link)',v:i.link},{n:'note',l:'Notes (arrival time, house rules, parking)',t:'textarea',v:i.note,hint:'Everyone with the trip code can read this. Leave out passwords and card numbers.'}],
   events:i=>[{n:'title',l:'What',v:i.title,req:1},{n:'date',l:'Day',t:'date',v:i.date,req:1},{n:'time',l:'Time',t:'time',v:i.time},{n:'note',l:'Note',t:'textarea',v:i.note}],
   chores:i=>[{n:'task',l:'Chore',v:i.task,req:1},{n:'day',l:'Day',t:'date',v:i.day},{n:'who',l:'Who',t:'select',o:[['','Nobody yet'],...memberOpts()],v:i.who||''}],
@@ -465,7 +477,7 @@ const A={
   edit:d=>openEdit(d.col,d.id,d.date?{date:d.date}:null),
   close:()=>$('#sheet').close(),
   del:async(d,el)=>{if(el.dataset.sure){try{await onDel();$('#sheet').close()}catch(e){$('#serr').textContent=whyNot(e)}}else{el.dataset.sure=1;el.textContent='Tap again to delete'}},
-  trip:()=>{if(needJoin())return;const t=S.trip||{};form('The trip',[{n:'name',l:'Trip name',v:t.name,req:1},{n:'dest',l:'Destination (city first, for example Lisbon, Portugal)',v:t.dest},{n:'start',l:'First day',t:'date',v:t.start},{n:'end',l:'Last day',t:'date',v:t.end},{n:'currency',l:'Currency for expenses',t:'select',o:['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','TRY','MAD','THB','IDR','JPY','AUD','CAD','ZAR'].map(c=>[c,c]),v:t.currency||'EUR'}],v=>db.doc('trip/main').set({...t,...v}))},
+  trip:()=>{if(needJoin())return;const t=S.trip||{};form('The trip',[{n:'name',l:'Trip name',v:t.name,req:1},{n:'dest',l:'Destination (city first, for example Lisbon, Portugal)',v:t.dest},{n:'start',l:'First day',t:'date',v:t.start},{n:'end',l:'Last day',t:'date',v:t.end},{n:'tz',l:'Time zone of the destination',t:'select',o:[['','Same as my phone']].concat(TZS),v:t.tz||''},{n:'currency',l:'Currency for expenses',t:'select',o:['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','TRY','MAD','THB','IDR','JPY','AUD','CAD','ZAR'].map(c=>[c,c]),v:t.currency||'EUR'}],v=>db.doc('trip/main').set({...t,...v}))},
   join:()=>{const ms=memberOpts();form('Who are you?',[...(ms.length?[{n:'who',l:'Already in the list?',t:'select',o:[['','No, I am new'],...ms],v:''}]:[]),{n:'nick',l:'Your name (if you are new)',v:''},{n:'pin',l:'PIN (4 to 6 digits)',t:'password',mode:'numeric',max:6,ac:'off',hint:'A PIN keeps your name yours. New here? Choose one. Already listed? Type yours. If your name has no PIN yet, the number you type now becomes yours.'}],async v=>{
     const pin=pinOf(v);if(v.who)await adopt(await api('POST','/api/claim',{id:v.who,pin}));else{if(!v.nick)throw stop('Type your name, or pick yourself from the list.');await adopt(await api('POST','/api/join',{nick:v.nick,pin}))}})},
   pin:()=>{if(!uid||!S.members[uid])return A.join();const set=!S.members[uid].pinSet;form(set?'Choose your PIN':'Your PIN',[{n:'pin',l:set?'Choose a PIN (4 to 6 digits)':'PIN for '+nm(uid),t:'password',mode:'numeric',max:6,ac:'off',hint:set?'You will need this PIN to be you on a new phone.':'The same PIN you chose before.'}],async v=>{await adopt(await api('POST','/api/claim',{id:uid,pin:pinOf(v)}))})},

@@ -465,7 +465,9 @@ async function guideSystem(db) {
   const stayTxt = stays.map(s => `${s.name || 'Stay'}${s.address ? ' (' + s.address + ')' : ''}`).join('; ') || 'none saved';
   const placeTxt = places.map(p => p.name).filter(Boolean).join('; ') || 'none';
   const wx = await guideWeather(trip.dest);
-  return `You are the travel guide for a group trip. Be brief and practical, plain text only, no markdown. Today is ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. ${wx ? 'Use the live weather below for weather questions. ' : ''}You have no live opening hours or prices: say so when it matters.
+  let local = '';
+  try { if (trip.tz) local = ` Local time at the destination: ${new Intl.DateTimeFormat('en-GB', { timeZone: String(trip.tz), weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date())} (${trip.tz}).`; } catch (e) { local = ''; }
+  return `You are the travel guide for a group trip. Be brief and practical, plain text only, no markdown. Today is ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC.${local} ${wx ? 'Use the live weather below for weather questions. ' : ''}You have no live opening hours or prices: say so when it matters.
 Trip: ${trip.name || ''}. Destination: ${trip.dest || 'unknown'}. Dates: ${trip.start || '?'} to ${trip.end || '?'}. Group size: ${n || 'unknown'}.
 Stays: ${stayTxt}.
 Saved places: ${placeTxt}.
