@@ -492,7 +492,7 @@ async function aiQuota(db, memberId) {
 
 // Google Gemini (secret GEMINI_API_KEY, paid tier: the free tier is not allowed for EU users).
 // GEMINI_MODEL can pin a model; default is Google's alias for the newest Flash-Lite (fast).
-async function askGemini(env, system, messages) {
+async function askGemini(env, system, messages, modelOverride) {
   const contents = [];
   for (const m of messages) {
     const role = m.role === 'assistant' ? 'model' : 'user';
@@ -500,7 +500,7 @@ async function askGemini(env, system, messages) {
     contents.push({ role, parts: [{ text: String(m.content || '') }] });
   }
   if (!contents.length) return null;
-  const model = env.GEMINI_MODEL || 'gemini-flash-lite-latest';
+  const model = modelOverride || env.GEMINI_MODEL || 'gemini-flash-lite-latest';
   // Speed: newer Flash models "think" before answering (default medium). Travel questions
   // don't need that, so ask for low thinking. GEMINI_THINKING can override (low/medium/high).
   // 'low' is used, not 'minimal': the newest Flash models don't accept 'minimal'.
@@ -535,7 +535,16 @@ async function askAI(env, system, messages) {
     if (env.GEMINI_API_KEY) {
       // Gemini first. If it fails (down, limit, bad key), fall through to Claude or Workers AI.
       try {
-        const t = await askGemini(env, system, messages);
+        let t;
+        try { t = await askGemini(env, system, messages); }
+        catch (e1) {
+          // Google busy (503) or rate limit (429): try once more right away with the bigger Flash model.
+          const busy = e1 && /^gemini_(503|429)/.test(e1.message || '');
+          const other = (env.GEMINI_MODEL || 'gemini-flash-lite-latest') === 'gemini-flash-latest' ? 'gemini-flash-lite-latest' : 'gemini-flash-latest';
+          if (!busy) throw e1;
+          console.error('triphub gemini busy, retrying with', other);
+          t = await askGemini(env, system, messages, other);
+        }
         if (t) return { text: t, by: 'gemini' };
       } catch (e) {
         const why = e && (e.name === 'TimeoutError' ? 'timeout (no answer within the wait)' : e.message) || 'unknown';
