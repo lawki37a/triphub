@@ -482,12 +482,23 @@ async function askGemini(env, system, messages) {
   }
   if (!contents.length) return null;
   const model = env.GEMINI_MODEL || 'gemini-flash-latest';
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+  // Speed: newer Flash models "think" before answering (default medium). Travel questions
+  // don't need that, so ask for low thinking. GEMINI_THINKING can override (low/medium/high).
+  // 'low' is used, not 'minimal': the newest Flash models don't accept 'minimal'.
+  const call = (thinking) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'content-type': 'application/json' },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 4096 } }),
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] }, contents,
+      generationConfig: thinking
+        ? { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: env.GEMINI_THINKING || 'low' } }
+        : { maxOutputTokens: 4096 },
+    }),
     signal: AbortSignal.timeout(25000),
   });
+  let r = await call(true);
+  // If a (pinned, older) model rejects the thinking setting, try once without it.
+  if (r.status === 400) r = await call(false);
   if (!r.ok) throw new Error('gemini_' + r.status);
   const j = await r.json();
   const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
