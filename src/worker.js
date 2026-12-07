@@ -440,6 +440,23 @@ async function canTouchPhoto(db, member, assetId, item) {
   return !!owner && owner === member.id;
 }
 
+// Live weather for the guide, from Open-Meteo (same source as the Weather screen). Short wait; if it
+// fails the guide simply answers without it.
+const WX_CODES = {0:'clear',1:'mostly clear',2:'partly cloudy',3:'cloudy',45:'fog',48:'fog',51:'light drizzle',53:'drizzle',55:'heavy drizzle',61:'light rain',63:'rain',65:'heavy rain',80:'rain showers',81:'rain showers',82:'heavy showers',95:'thunderstorm',96:'thunderstorm',99:'thunderstorm'};
+async function guideWeather(dest) {
+  if (!dest) return '';
+  try {
+    const t = AbortSignal.timeout(4000);
+    const g = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(String(dest).split(',')[0].trim()), { signal: t })).json();
+    const p = g.results && g.results[0];
+    if (!p) return '';
+    const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code,precipitation&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=5`, { signal: t })).json();
+    const c = f.current || {}, d = f.daily || {};
+    const days = (d.time || []).map((day, i) => `${day}: ${WX_CODES[d.weather_code[i]] || 'mixed'}, ${Math.round(d.temperature_2m_min[i])}-${Math.round(d.temperature_2m_max[i])} C, rain chance ${d.precipitation_probability_max[i] ?? '?'}%`).join('; ');
+    return `Live weather in ${p.name} (Open-Meteo, local time ${c.time || '?'}, time zone ${f.timezone || '?'}): now ${WX_CODES[c.weather_code] || 'mixed'}, ${Math.round(c.temperature_2m)} C, rain ${c.precipitation ?? 0} mm. Next days: ${days}.`;
+  } catch (e) { return ''; }
+}
+
 async function guideSystem(db) {
   const trip = (await loadItem(db, 'trip', 'main')) || {};
   const stays = await listData(db, 'stays', 30);
@@ -447,10 +464,12 @@ async function guideSystem(db) {
   const n = await db.prepare("SELECT COUNT(*) AS n FROM items WHERE col='members' AND del=0").first('n');
   const stayTxt = stays.map(s => `${s.name || 'Stay'}${s.address ? ' (' + s.address + ')' : ''}`).join('; ') || 'none saved';
   const placeTxt = places.map(p => p.name).filter(Boolean).join('; ') || 'none';
-  return `You are the travel guide for a group trip. Be brief and practical, plain text only, no markdown. You have no live data (today's weather, opening hours, prices): say so when it matters.
+  const wx = await guideWeather(trip.dest);
+  return `You are the travel guide for a group trip. Be brief and practical, plain text only, no markdown. Today is ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. ${wx ? 'Use the live weather below for weather questions. ' : ''}You have no live opening hours or prices: say so when it matters.
 Trip: ${trip.name || ''}. Destination: ${trip.dest || 'unknown'}. Dates: ${trip.start || '?'} to ${trip.end || '?'}. Group size: ${n || 'unknown'}.
 Stays: ${stayTxt}.
-Saved places: ${placeTxt}.`.slice(0, 6000);
+Saved places: ${placeTxt}.
+${wx || 'Live weather: not available right now.'}`.slice(0, 6000);
 }
 const IDEAS_Q = 'Suggest 6 things for this group at the destination that are not in the saved places: a mix of sights, activities and food. Answer with only a JSON array of objects with keys name, kind (one of "todo","sight","food"), address (area or street), note (one sentence why).';
 
@@ -494,7 +513,8 @@ async function askGemini(env, system, messages) {
         ? { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: env.GEMINI_THINKING || 'low' } }
         : { maxOutputTokens: 4096 },
     }),
-    signal: AbortSignal.timeout(25000),
+    // Wait at most GEMINI_WAIT_MS (default 12 s) so a slow Gemini switches to the backup quickly.
+    signal: AbortSignal.timeout(Number(env.GEMINI_WAIT_MS) || 12000),
   });
   let r = await call(true);
   // If a (pinned, older) model rejects the thinking setting, try once without it.
@@ -511,8 +531,8 @@ async function askAI(env, system, messages) {
       // Gemini first. If it fails (down, limit, bad key), fall through to Claude or Workers AI.
       try {
         const t = await askGemini(env, system, messages);
-        if (t) return t;
-      } catch (e) { console.error('triphub gemini failed, using fallback'); }
+        if (t) return { text: t, by: 'gemini' };
+      } catch (e) { console.error('triphub gemini failed, using fallback:', e && (e.name === 'TimeoutError' ? 'timeout' : e.message)); }
     }
     if (env.ANTHROPIC_API_KEY) {
       const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -522,11 +542,11 @@ async function askAI(env, system, messages) {
       });
       const j = await r.json();
       if (!r.ok) throw new Error('ai_failed');
-      return (j.content || []).map(c => c.text || '').join('');
+      return { text: (j.content || []).map(c => c.text || '').join(''), by: 'backup' };
     }
     if (env.AI) {
       const r = await env.AI.run(env.AI_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: system }, ...messages], max_tokens: 900 });
-      return r.response || '';
+      return { text: r.response || '', by: 'backup' };
     }
     return null;
   } catch (e) {
@@ -776,9 +796,9 @@ async function api(request, env, url) {
       }
       const wait = await aiQuota(db, member.id);
       if (wait) return err('slow_down', 429, { retry: wait });
-      const text = await askAI(env, await guideSystem(db), [...history, { role: 'user', content: question }]);
-      if (text === null) return err('no_ai', 501);
-      return json({ text });
+      const ans = await askAI(env, await guideSystem(db), [...history, { role: 'user', content: question }]);
+      if (ans === null) return err('no_ai', 501);
+      return json(ans);
     }
 
     return err('not_found', 404);

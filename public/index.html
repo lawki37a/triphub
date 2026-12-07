@@ -427,7 +427,7 @@ function openEdit(col,id,preset){if(needJoin())return;const item=id?S[col].find(
 const aiWhy=e=>e&&e.code==='no_ai'?'The AI guide is not switched on yet. The README in the GitHub repo explains how.':e&&e.code==='slow_down'?'The guide needs a short rest. Try again in '+waitText(e)+'.':e&&e.code==='need_member'?'Join the group first. The guide is for people on the trip.':'The guide could not answer just now. Try again in a minute.';
 async function ask(q){if(busy||!joined())return;const question=String(q||'').trim().slice(0,1200);if(!question)return;busy=true;G.push({role:'user',content:question},{role:'assistant',content:''});render();const last=G[G.length-1];
   const history=G.slice(0,-2).filter(m=>m.content).slice(-6).map(m=>({role:m.role==='assistant'?'assistant':'user',content:String(m.content).slice(0,1200)}));
-  try{last.content=(await api('POST','/api/ai',{question,history})).text||'No answer.'}catch(e){last.content=aiWhy(e)}
+  try{const r=await api('POST','/api/ai',{question,history});last.content=(r.text||'No answer.')+(r.by==='backup'?'\n\n(Answered by the backup AI.)':'')}catch(e){last.content=aiWhy(e)}
   busy=false;schedule()}
 async function ideas(){if(busy)return;if(needJoin())return;const d=S.trip&&S.trip.dest;if(!d)return info('Set a destination first','<p>The guide needs to know where you are going. Set it under Today.</p>');
   busy=true;info('Ideas for '+d,'<p class="mute">Thinking…</p>');
