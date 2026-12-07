@@ -519,7 +519,12 @@ async function askGemini(env, system, messages) {
   let r = await call(true);
   // If a (pinned, older) model rejects the thinking setting, try once without it.
   if (r.status === 400) r = await call(false);
-  if (!r.ok) throw new Error('gemini_' + r.status);
+  if (!r.ok) {
+    // Keep a short piece of Google's reason (never the key) so the owner can see why.
+    let why = '';
+    try { why = ((await r.json()).error || {}).message || ''; } catch (e) {}
+    throw new Error('gemini_' + r.status + (why ? ': ' + String(why).slice(0, 200) : ''));
+  }
   const j = await r.json();
   const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
   return parts.filter(x => !x.thought).map(x => x.text || '').join('').trim();
@@ -532,7 +537,15 @@ async function askAI(env, system, messages) {
       try {
         const t = await askGemini(env, system, messages);
         if (t) return { text: t, by: 'gemini' };
-      } catch (e) { console.error('triphub gemini failed, using fallback:', e && (e.name === 'TimeoutError' ? 'timeout' : e.message)); }
+      } catch (e) {
+        const why = e && (e.name === 'TimeoutError' ? 'timeout (no answer within the wait)' : e.message) || 'unknown';
+        console.error('triphub gemini failed, using fallback:', why);
+        // Save the last reason in the database (meta key ai_last_error) so it can be read without the Worker log.
+        try {
+          if (env.DB) await env.DB.prepare("INSERT INTO meta(k,v) VALUES('ai_last_error',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v")
+            .bind(JSON.stringify({ at: new Date().toISOString(), model: env.GEMINI_MODEL || 'gemini-flash-latest', why: String(why).slice(0, 300) })).run();
+        } catch (e2) {}
+      }
     }
     if (env.ANTHROPIC_API_KEY) {
       const r = await fetch('https://api.anthropic.com/v1/messages', {
