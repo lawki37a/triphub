@@ -10,6 +10,7 @@ Trip facts and open items live in the claude.ai project doc `Trip-context.md`, n
 - `src/worker.js`: Cloudflare Worker. Serves `/public` and the API under `/api/*`.
 - `wrangler.jsonc`: bindings. `DB` = D1 database `triphub` (id d732bafb-6fa8-41ea-afd5-3d48c23391d0), `AI` = Workers AI, `ASSETS` = `/public`. `previews` is an empty block so pull-request preview builds can run without pointing at the live database.
 - Outside services called from the phone: Open-Meteo (weather, geocoding), Nominatim (address to map pin), OpenStreetMap tiles.
+  Place names can clash ("Bali" is also a town in India), so both the phone and the Worker ask Open-Meteo geocoding for 10 results and pick with `pickPlace`: the country typed after the comma in the destination, then islands/regions (ISL, ADM1, …), then largest population. Keep the two copies the same.
 
 ## Data model (D1)
 - `meta(k,v)`: `code` = PBKDF2-SHA256 of the trip code (`pbkdf2$10000$<salt>$<hash>`, password string `triphub:` + code). A leftover unsalted SHA-256 (`triphub:` + code) still matches once, then is replaced with PBKDF2. `secret` = HMAC key for trip tokens, member tokens and photo signatures. 10,000 iterations, so one check stays under the free plan's ~10 ms CPU limit (100,000 took ~16 ms); wrong-try lockouts limit guessing. Changing the count makes stored codes and PINs stop matching.
