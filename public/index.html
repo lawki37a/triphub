@@ -26,14 +26,14 @@ a{color:var(--link)}
 :focus-visible{outline:3px solid var(--sign);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-#top{padding:12px 16px 4px;padding-top:max(14px,env(safe-area-inset-top));display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;flex:none}
+#top{width:100%;max-width:672px;margin-inline:auto;padding:12px 16px 4px;padding-top:max(14px,env(safe-area-inset-top));display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;flex:none}
 #top h1{font:700 30px/1.1 var(--disp);letter-spacing:-.02em;margin:0;flex:1 1 100%;order:2;min-width:0;overflow-wrap:anywhere}
-#back{font:600 15px var(--body);color:var(--link);background:var(--soft);padding:6px 12px;border-radius:999px;text-decoration:none;min-height:32px;display:inline-flex;align-items:center}
+#back{font:600 15px var(--body);color:var(--link);background:var(--soft);padding:6px 12px;border-radius:999px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
 #who{font-size:13px;color:var(--mute);margin-left:auto;max-width:50%;overflow-wrap:anywhere;text-align:right}
 #sync{font-size:12px;color:var(--mute);background:var(--soft);padding:5px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:6px}
 #sync i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
 #sync.off i{background:var(--warm)}
-#banner{background:var(--soft);color:var(--ink);margin:6px 16px 0;border-radius:14px;padding:10px 14px;font-size:14px;font-weight:500;flex:none}
+#banner{background:var(--soft);color:var(--ink);margin:6px auto 0;width:calc(100% - 32px);max-width:640px;border-radius:14px;padding:10px 14px;font-size:14px;font-weight:500;flex:none}
 
 #view{flex:1;overflow-y:auto;padding:12px 16px 20px;display:flex;flex-direction:column;gap:12px;min-height:0}
 #view>*{width:100%;max-width:640px;margin-inline:auto;flex:none}
@@ -49,7 +49,16 @@ body.maproute #view{flex:none}
 .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .btn{font:600 15px var(--body);border:0;background:var(--soft);color:var(--link);border-radius:999px;padding:10px 16px;cursor:pointer;text-decoration:none;display:inline-block;min-height:44px}
 .btn.pri{background:var(--sign);color:var(--signink)}
-.btn.sm{padding:6px 12px;font-size:14px;min-height:34px}
+.btn.sm{padding:6px 14px;font-size:14px;min-height:44px}
+.btn.add{min-width:160px;text-align:center}
+.chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px 0}
+.chips::-webkit-scrollbar{display:none}
+.chips .btn{flex:none}
+button.go{border:0;font:inherit;text-align:left;width:100%;cursor:pointer}
+.go.slim{padding:10px 16px;border-radius:16px;min-height:52px}
+.day.slim{padding:6px 8px 6px 18px;border-radius:16px}
+.day.slim h3{margin:0;font-weight:500;font-size:15px}
+.plus{width:44px;min-width:44px;padding:0;font-size:22px;line-height:1}
 .btn.bad{color:var(--bad)}
 .btn[disabled]{opacity:.5;cursor:default}
 .tag{font:600 12px var(--body);letter-spacing:.02em;background:var(--soft);color:var(--link);border-radius:999px;padding:3px 9px;white-space:nowrap}
@@ -214,11 +223,16 @@ function photoUrl(id){const s=photoSigs[id];if(!s||!photoExp)return '';return '/
 const cur=()=>(S.trip&&S.trip.currency)||'EUR';
 const money=n=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:cur()}).format(n)}catch(e){return (Math.round(n*100)/100).toFixed(2)+' '+cur()}};
 const mapLinks=q=>q?`<a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}">Google Maps</a> <a class="btn sm" target="_blank" rel="noopener" href="https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes">Waze</a>`:'';
-const addBtn=(col,label)=>`<button class="btn pri" data-act="edit" data-col="${col}">${label}</button>`;
+const addBtn=(col,label)=>`<button class="btn pri add" data-act="edit" data-col="${col}">${label}</button>`;
 const editBtn=(col,id)=>`<button class="btn sm" data-act="edit" data-col="${col}" data-id="${esc(id)}">Edit</button>`;
 const empty=t=>`<div class="empty">${t}</div>`;
 const memberOpts=()=>Object.keys(S.members).map(k=>[k,nm(k)]);
 function banner(t){const b=$('#banner');b.textContent=t||'';b.hidden=!t}
+/* When several places share the name, use the country typed after the comma, then the best-known one (islands and regions first, then largest population). */
+const BIGPLACE=/^(ISL|ISLS|ADM1|ADM2|RGN|PCLI|PCLD)$/;
+function pickPlace(rs,dest){rs=rs||[];const cc=String(dest||'').split(',').slice(1).map(x=>x.trim().toLowerCase()).filter(Boolean);let pool=rs;
+  if(cc.length){const m=rs.filter(r=>cc.some(c=>[r.country,r.country_code,r.admin1].some(x=>x&&String(x).toLowerCase()===c)));if(m.length)pool=m}
+  const sc=r=>(+r.population||0)+(BIGPLACE.test(r.feature_code||'')?1e6:0);return [...pool].sort((a,b)=>sc(b)-sc(a))[0]||null}
 async function geo(q){try{const j=await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q))).json();if(j[0])return{lat:+j[0].lat,lon:+j[0].lon}}catch(e){}return null}
 
 /* ---------- money ---------- */
@@ -258,9 +272,8 @@ const hm=t=>new Date(t).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-d
 
 V.home=()=>{const t=S.trip;let h='';
   if(!loaded)return empty('Loading the trip…');
-  h+=`<div class="mute" style="margin-top:-6px">${esc(new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'}))}</div>`;
-  if(!uid||!S.members[uid])h+=`<div class="card"><h3>Who are you?</h3><p class="mute">Tell the app your name, and choose a PIN, so expenses, chores, votes and messages stay yours.</p><button class="btn pri" data-act="join">Join the group</button></div>`;
-  else if(!memberToken){const set=!S.members[uid].pinSet;h+=`<div class="card"><h3>${set?'Choose your PIN':'Enter your PIN'}</h3><p class="mute">${set?'This name has no PIN yet. Choose 4 to 6 digits. You will need them on a new phone.':'Type the PIN you chose for '+esc(nm(uid))+', so nobody else can use your name.'}</p><button class="btn pri" data-act="pin">${set?'Choose a PIN':'Enter PIN'}</button></div>`}
+  const td=today(),tzPlace=((t&&t.dest)||'').split(',')[0].trim()||'the trip time zone';
+  h+=`<div class="mute" style="margin-top:-6px">${esc(fd(td,{weekday:'long',day:'numeric',month:'long'}))}${tripTz()&&td!==iso(new Date())?' in '+esc(tzPlace):''}</div>`;
   if(!t)h+=`<div class="card"><p class="big">Start here</p><p class="mute">Give the trip a name, a destination and dates. Everything else hangs on that.</p><button class="btn pri" data-act="trip">Set up the trip</button></div>`;
   else{const place=(t.dest||'').split(',')[0].trim();let big='',sub='';
     if(t.start){const n=Math.round((pd(t.start)-pd(today()))/864e5),len=t.end?Math.round((pd(t.end)-pd(t.start))/864e5)+1:0;
@@ -268,8 +281,10 @@ V.home=()=>{const t=S.trip;let h='';
       else if(t.end&&today()>t.end){sub='Trip finished'}
       else{big=1-n;sub=len?'of '+len+' days':'day of the trip';big='Day '+big}}
     h+=`<div class="card"><div class="row sp"><span class="lbl" style="margin:0">${esc(t.name||'Our trip')}</span><button class="btn sm" data-act="trip">Edit</button></div>
-      ${t.start?`<div class="row" style="align-items:baseline;gap:10px;margin-top:6px">${big!==''?`<span class="cnt num">${esc(big)}</span>`:''}<span style="font-size:19px">${esc(sub)}</span></div>`:'<p class="mute">Dates to be set.</p>'}
+      ${t.start?`<div class="row" style="align-items:baseline;gap:10px;margin-top:6px">${big!==''?`<span class="cnt num">${esc(big)}</span>`:''}<span style="font-size:19px">${esc(sub)}</span></div>`:'<button class="btn pri" data-act="trip" style="margin-top:10px">Set trip dates</button>'}
       <div class="mute" style="margin-top:4px">${esc(t.dest||'')}${t.dest&&t.start?' · ':''}${t.start?esc(fd(t.start,{day:'numeric',month:'long'})):''}${t.end?' – '+esc(fd(t.end,{day:'numeric',month:'long',year:'numeric'})):''}</div></div>`}
+  if(!uid||!S.members[uid])h+=`<button class="go slim" data-act="join"><span class="grow"><b>Who are you?</b> <span class="mute">Join to post, vote and add costs.</span></span></button>`;
+  else if(!memberToken){const set=!S.members[uid].pinSet;h+=`<div class="card"><h3>${set?'Choose your PIN':'Enter your PIN'}</h3><p class="mute">${set?'This name has no PIN yet. Choose 4 to 6 digits. You will need them on a new phone.':'Type the PIN you chose for '+esc(nm(uid))+', so nobody else can use your name.'}</p><button class="btn pri" data-act="pin">${set?'Choose a PIN':'Enter PIN'}</button></div>`}
   const nx=S.flights.map(f=>({f,ms:at(f.dep,f.depTz)})).filter(x=>x.ms>Date.now()).sort((a,b)=>a.ms-b.ms)[0];
   if(nx){const nf=nx.f,az=tzOk(nf.arrTz)&&nf.arr?' · '+tzAb(nf.arrTz,at(nf.arr,nf.arrTz)):'';
     h+=`<a class="card" href="#flights" style="text-decoration:none;color:inherit"><span class="lbl">Next up · Flight ${esc(nf.code||'')}</span>
@@ -278,7 +293,7 @@ V.home=()=>{const t=S.trip;let h='';
     <div class="mute" style="font-size:12px;margin-top:8px">${tzOk(nf.depTz)?esc(left(nx.ms))+' · local time at each airport':'Local time at each airport · time zone not set'}</div></a>`}
   const myCh=joined()?S.chores.filter(c=>c.who===uid&&!c.done).length:0,open=joined()?S.polls.filter(p=>!(p.votes&&uid in p.votes)):[],bal=joined()?(balances()[uid]||0):0;
   if(t&&t.dest)loadWx();const wx=W&&t&&W.dest===t.dest&&!W.err&&W.cur;
-  h+=`<div class="hub"><a class="tile" href="#weather"><b style="color:var(--warm)">Weather${wx?' · '+esc(W.place.split(',')[0]):''}</b>${wx?`<span class="big num">${Math.round(W.cur.temperature_2m)}°</span><span>${WMO(W.cur.weather_code)}</span>`:'<span>Live forecast</span>'}</a>
+  h+=`<div class="hub"><a class="tile" href="#weather"><b style="color:var(--warm)">Weather${wx?' · '+esc(W.place):''}</b>${wx?`<span class="big num">${Math.round(W.cur.temperature_2m)}°</span><span>${WMO(W.cur.weather_code)}</span>`:'<span>Live forecast</span>'}</a>
     <a class="tile" href="#budget"><b style="color:var(--ok)">Budget</b>${joined()&&Math.abs(bal)>=.005?`<span class="big num">${esc(money(Math.abs(bal)))}</span><span>${bal<0?'You still owe':'You get back'}</span>`:`<span class="big num">${esc(money(S.expenses.reduce((s,e)=>s+(+e.amount||0),0)))}</span><span>Spent together</span>`}</a></div>`;
   if(open.length)h+=`<a class="go" href="#polls"><span class="grow"><span class="lbl" style="margin-bottom:2px">Your vote is needed${open.length>1?' · '+open.length+' polls':''}</span><span style="font-weight:500">${esc(open[0].q||'Poll')}</span></span></a>`;
   const it=(r,ic,col,b,s)=>`<a href="#${r}"><span class="ico" style="background:${col}">${svg(ic)}</span><span>${b}</span><small>${s}</small></a>`;
@@ -294,14 +309,17 @@ V.home=()=>{const t=S.trip;let h='';
 function dayItems(d){const a=[];
   S.flights.forEach(f=>{if(f.dep&&f.dep.slice(0,10)===d)a.push({t:f.dep.slice(11,16),x:`Flight ${f.code||''} ${f.from||''} → ${f.to||''}${tzOk(f.depTz)?' · times '+tzAb(f.depTz,at(f.dep,f.depTz)):''}`,g:'Flight'})});
   S.stays.forEach(s=>{if(s.checkin===d)a.push({t:'',x:'Check in: '+(s.name||''),g:'Stay'});if(s.checkout===d)a.push({t:'',x:'Check out: '+(s.name||''),g:'Stay'})});
-  S.chores.forEach(c=>{if(c.day===d)a.push({t:'',x:(c.task||'')+(c.who?' ('+nm(c.who)+')':''),g:'Chore'})});
+  S.chores.forEach(c=>{if(c.day===d)a.push({t:'',x:(c.task||'')+(c.who?' ('+nm(c.who)+')':''),g:'Corvee'})});
   S.events.forEach(e=>{if(e.date===d)a.push({t:e.time||'',x:e.title||'',n:e.note,id:e.id})});
   return a.sort((p,q)=>(p.t||'99')<(q.t||'99')?-1:1)}
 function weekBase(){if(wk)return wk;let b=pd(today());if(S.trip&&S.trip.start&&pd(S.trip.start)>b)b=pd(S.trip.start);return monday(b)}
 V.agenda=()=>{const base=weekBase(),days=[...Array(7)].map((_,i)=>{const x=new Date(base);x.setDate(x.getDate()+i);return iso(x)});
-  let h=`<div class="row sp"><button class="btn sm" data-act="wk" data-d="-7">Earlier</button><b class="num">${esc(fd(days[0],{day:'numeric',month:'short'}))} to ${esc(fd(days[6],{day:'numeric',month:'short'}))}</b><button class="btn sm" data-act="wk" data-d="7">Later</button></div>`;
-  days.forEach(d=>{const its=dayItems(d),inTrip=S.trip&&S.trip.start&&d>=S.trip.start&&(!S.trip.end||d<=S.trip.end);
-    h+=`<section class="card day${d===today()?' today':''}"><div class="row sp"><h3>${esc(fd(d))}</h3>${inTrip?'<span class="tag y">Trip day</span>':''}</div>
+  const noDates=!(S.trip&&S.trip.start);
+  let h=(noDates?`<div class="mute">Set trip dates to jump to the trip. <a href="#" data-act="trip">Set dates</a></div>`:'')+`<div class="row sp"><button class="btn sm" data-act="wk" data-d="-7">Earlier</button><b class="num">${esc(fd(days[0],{day:'numeric',month:'short'}))} to ${esc(fd(days[6],{day:'numeric',month:'short'}))}</b><button class="btn sm" data-act="wk" data-d="7">Later</button></div>`;
+  const td=today();
+  days.forEach(d=>{const its=dayItems(d),inTrip=S.trip&&S.trip.start&&d>=S.trip.start&&(!S.trip.end||d<=S.trip.end),isT=d===td,tags=(isT?'<span class="tag y">Today</span>':'')+(inTrip?'<span class="tag'+(isT?'':' y')+'">Trip day</span>':'');
+    if(!its.length&&!S.notes[d]){h+=`<section class="card day slim${isT?' today':''}"><div class="row"><h3 class="grow">${esc(fd(d))}</h3>${tags}<button class="btn sm plus" data-act="dayplus" data-date="${d}" aria-label="Add to ${esc(fd(d))}">+</button></div></section>`;return}
+    h+=`<section class="card day${isT?' today':''}"><div class="row sp"><h3>${esc(fd(d))}</h3><span class="row">${tags}</span></div>
       ${its.map(i=>`<div class="it"><time>${esc(i.t)}</time><span class="grow">${i.g?`<span class="tag">${i.g}</span> `:''}${esc(i.x)}${i.n?`<div class="mute pre">${esc(i.n)}</div>`:''}</span>${i.id?editBtn('events',i.id):''}</div>`).join('')}
       ${S.notes[d]?`<div class="it"><time>Note</time><span class="grow pre">${esc(S.notes[d])}</span></div>`:''}
       <div class="row" style="margin-top:8px"><button class="btn sm" data-act="edit" data-col="events" data-date="${d}">Add item</button><button class="btn sm" data-act="note" data-date="${d}">${S.notes[d]?'Edit note':'Add note'}</button></div></section>`});
@@ -329,8 +347,8 @@ V.stays=()=>addBtn('stays','Add stay')+(S.stays.length?[...S.stays].sort((a,b)=>
   ${s.ref?`<div class="mute">Booking: ${esc(s.ref)}</div>`:''}${s.note?`<div class="mute pre">${esc(s.note)}</div>`:''}
   <div class="row" style="margin-top:8px">${mapLinks(s.address||s.name)}${s.link&&/^https:\/\//.test(s.link)?`<a class="btn sm" target="_blank" rel="noopener" href="${esc(s.link)}">Booking page</a>`:''}</div></div>`).join(''):empty('No stays yet. Add the address, check-in times and house rules here.'));
 
-V.chores=()=>{let h=`<div class="row">${addBtn('chores','Add chore')}${S.chores.some(c=>!c.who)&&Object.keys(S.members).length?'<button class="btn" data-act="spread">Spread open chores fairly</button>':''}</div>`;
-  if(!S.chores.length)return h+empty('No chores yet. Think cooking, dishes, groceries, driving. Add them and let people pick, or spread them fairly with one tap.');
+V.chores=()=>{let h=`<div class="row">${addBtn('chores','Add corvee')}${S.chores.some(c=>!c.who)&&Object.keys(S.members).length?'<button class="btn" data-act="spread">Spread open corvee fairly</button>':''}</div>`;
+  if(!S.chores.length)return h+empty('No corvee yet. Think cooking, dishes, groceries, driving. Add tasks and let people pick, or spread them fairly with one tap.');
   const cnt={};S.chores.forEach(c=>{if(c.who)cnt[c.who]=(cnt[c.who]||0)+1});
   h+=`<div class="card"><h3>Who does how much</h3>${Object.keys(S.members).map(k=>`<div class="row sp num"><span>${esc(nm(k))}</span><span>${cnt[k]||0}</span></div>`).join('')||'<div class="mute">Nobody has joined yet.</div>'}</div>`;
   return h+[...S.chores].sort((a,b)=>(a.day||'9')<(b.day||'9')?-1:1).map(c=>`<div class="card row"><div class="grow"><b class="${c.done?'done':''}">${esc(c.task)}</b><div class="mute">${c.day?esc(fd(c.day))+' · ':''}${c.who?esc(nm(c.who)):'Nobody yet'}</div></div>
@@ -343,7 +361,7 @@ V.polls=()=>addBtn('polls','New poll')+(S.polls.length?[...S.polls].sort((a,b)=>
 
 const KINDS={todo:'To do',sight:'Sight',food:'Food and drink'};
 V.places=()=>{let h=`<div class="row">${addBtn('places','Add place')}<a class="btn" href="#map">Show on map</a><button class="btn" data-act="ideas">Ask the guide for ideas</button></div>
-  <div class="row">${[['all','All'],...Object.entries(KINDS),['stay','Stays']].map(k=>`<button class="btn sm${placeFilter===k[0]?' pri':''}" data-act="pf" data-k="${k[0]}">${k[1]}</button>`).join('')}</div>`;
+  <div class="row chips">${[['all','All'],...Object.entries(KINDS),['stay','Stays']].map(k=>`<button class="btn sm${placeFilter===k[0]?' pri':''}" data-act="pf" data-k="${k[0]}">${k[1]}</button>`).join('')}</div>`;
   const cnt=p=>Object.values(p.likes||{}).filter(Boolean).length;
   const ps=S.places.filter(p=>placeFilter==='all'||p.kind===placeFilter).sort((a,b)=>cnt(b)-cnt(a)),st=(placeFilter==='all'||placeFilter==='stay')?S.stays:[];
   if(!ps.length&&!st.length)return h+empty('Nothing here yet. Add sights, restaurants and things to do. Each one gets a pin on the map and buttons that open the route in Google Maps or Waze.');
@@ -353,7 +371,8 @@ V.places=()=>{let h=`<div class="row">${addBtn('places','Add place')}<a class="b
     <div class="row" style="margin-top:8px"><button class="btn sm${l[uid]?' pri':''}" data-act="like" data-id="${esc(p.id)}">${l[uid]?'I want to go':'Want to go?'} · ${n}</button>${mapLinks((p.name||'')+' '+(p.address||(S.trip&&S.trip.dest)||''))}</div></div>`}).join('')};
 
 const pins=()=>[...S.stays.map(s=>({...s,k:'Stay'})),...S.places.map(p=>({...p,k:KINDS[p.kind]||'Place'}))];
-V.map=()=>{const all=pins(),on=all.filter(p=>typeof p.lat==='number').length;
+V.map=()=>{const all=pins(),on=all.filter(p=>typeof p.lat==='number').length;if(S.trip&&S.trip.dest)loadWx();
+  if(!all.length)return `<div class="mute">No places yet. Add places and they appear here as pins.</div>`;
   return `<div class="mute">${on} of ${all.length} stays and places are on the map. Tap a pin for the route.${on<all.length?' The others have no address the map could find: edit them and add a street or area.':''}</div>`};
 function drawMap(){if(!window.L){$('#mapbox').textContent='The map could not be loaded. Check your connection.';return}
   if(!map){map=L.map('mapbox');L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);layer=L.layerGroup().addTo(map);map.setView([50,8],4)}
@@ -361,18 +380,19 @@ function drawMap(){if(!window.L){$('#mapbox').textContent='The map could not be 
   pins().forEach(p=>{if(typeof p.lat!=='number'||typeof p.lon!=='number')return;pts.push([p.lat,p.lon]);const el=document.createElement('div');
     el.innerHTML=`<b>${esc(p.name)}</b><br>${esc(p.k)}<br><br>${mapLinks((p.address||p.name)+(p.address?'':' '+((S.trip&&S.trip.dest)||'')))}`;L.marker([p.lat,p.lon]).addTo(layer).bindPopup(el)});
   const key=pts.join('|');if(pts.length&&key!==mapKey){mapKey=key;map.fitBounds(pts,{padding:[40,40],maxZoom:15})}
+  else if(!pts.length&&W&&!W.err&&typeof W.lat==='number'&&S.trip&&W.dest===S.trip.dest){const k='dest:'+W.lat+','+W.lon;if(k!==mapKey){mapKey=k;map.setView([W.lat,W.lon],9)}}
   setTimeout(()=>map.invalidateSize(),60)}
 
 V.photos=()=>{const ps=[...S.photos].filter(p=>/^[\w-]+$/.test(p.asset||'')).sort((a,b)=>(b.ts||0)-(a.ts||0));
-  return '<button class="btn pri" data-act="pick">Add photos</button>'+(ps.length?`<div class="pics">${ps.map(p=>{const src=photoUrl(p.asset);return `<button data-act="photo" data-id="${esc(p.id)}" aria-label="Open photo by ${esc(nm(p.by))}">${src?`<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${src}">`:''}</button>`}).join('')}</div>`:empty('No photos yet. Everyone can add theirs here, so they end up in one place.'))};
+  return '<button class="btn pri add" data-act="pick">Add photos</button>'+(ps.length?`<div class="pics">${ps.map(p=>{const src=photoUrl(p.asset);return `<button data-act="photo" data-id="${esc(p.id)}" aria-label="Open photo by ${esc(nm(p.by))}">${src?`<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${src}">`:''}</button>`}).join('')}</div>`:empty('No photos yet. Everyone can add theirs here, so they end up in one place.'))};
 
 V.guide=()=>(joined()?'':'<div class="card"><button class="btn pri" data-act="join">Join the group to ask the guide</button></div>')+`<p class="mute">Ask anything about ${esc((S.trip&&S.trip.dest)||'your destination')}: what to see, how to get around, what to eat, local customs. The guide knows your stays and saved places. It can be wrong, so check opening hours and prices yourself. Only you see this conversation.</p><div class="chatwrap">${G.map(m=>`<div class="bub${m.role==='user'?' me':''}">${esc(m.content)||'Thinking…'}</div>`).join('')}</div>`;
 
 const WMO=c=>c===0?'Clear':c<=2?'Partly cloudy':c===3?'Overcast':c<=48?'Fog':c<=57?'Drizzle':c<=67?'Rain':c<=77?'Snow':c<=82?'Showers':c<=86?'Snow showers':'Thunderstorm';
 async function loadWx(){const d=S.trip&&S.trip.dest;if(!d||wBusy||(W&&W.dest===d&&Date.now()-W.at<18e5))return;wBusy=true;
-  try{const g=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(d.split(',')[0].trim()))).json(),p=g.results&&g.results[0];if(!p)throw 0;
+  try{const g=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name='+encodeURIComponent(d.split(',')[0].trim()))).json(),p=pickPlace(g.results,d);if(!p)throw 0;
     const f=await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=14`)).json();
-    W={dest:d,at:Date.now(),place:p.name+(p.country?', '+p.country:''),cur:f.current,d:f.daily}}catch(e){W={dest:d,at:Date.now(),err:1}}
+    W={dest:d,at:Date.now(),place:p.name+(p.country?', '+p.country:''),lat:p.latitude,lon:p.longitude,cur:f.current,d:f.daily}}catch(e){W={dest:d,at:Date.now(),err:1}}
   wBusy=false;schedule()}
 V.weather=()=>{const d=S.trip&&S.trip.dest;if(!d)return empty('Set the destination under Today first.');loadWx();
   if(!W||W.dest!==d)return empty('Getting the forecast…');
@@ -401,18 +421,18 @@ addEventListener('hashchange',render);
 let onSave=null,onDel=null,fields=[];
 function openSheet(title,body,actions){$('#sh').textContent=title;$('#sb').innerHTML=body;$('#serr').textContent='';$('#sa').innerHTML=actions;const s=$('#sheet');if(!s.open)s.showModal()}
 function info(title,body){onSave=null;fields=[];openSheet(title,body,'<span></span><button class="btn pri" value="close">Close</button>')}
-function form(title,fs,save,del){fields=fs;onSave=save;onDel=del||null;const hint=fs.find(f=>f.hint);
+function form(title,fs,save,del,o){o=o||{};fields=fs;onSave=save;onDel=del||null;const hint=fs.find(f=>f.hint);
   const body=fs.map(f=>{const id='f_'+f.n,v=f.v??'';
     if(f.t==='textarea')return `<label>${esc(f.l)}<textarea id="${id}" name="${id}">${esc(v)}</textarea></label>`;
     if(f.t==='select')return `<label>${esc(f.l)}<select id="${id}" name="${id}">${f.o.map(o=>`<option value="${esc(o[0])}"${o[0]===v?' selected':''}>${esc(o[1])}</option>`).join('')}</select></label>`;
     if(f.t==='multi')return `<div><div style="font-size:14px;font-weight:500">${esc(f.l)}</div>${f.o.map((o,i)=>`<label class="chk"><input type="checkbox" id="${id}_${i}" name="${id}" value="${esc(o[0])}"${(v||[]).includes(o[0])?' checked':''}>${esc(o[1])}</label>`).join('')}</div>`;
     return `<label>${esc(f.l)}<input id="${id}" name="${id}" type="${f.t||'text'}" value="${esc(v)}"${f.t==='number'?' step="0.01" min="0" inputmode="decimal"':''}${f.mode?` inputmode="${esc(f.mode)}"`:''}${f.max?` maxlength="${+f.max||0}"`:''}${f.ac?` autocomplete="${esc(f.ac)}"`:''}${f.req?' required':''}></label>`}).join('')+(hint?`<div class="mute">${esc(hint.hint)}</div>`:'');
-  openSheet(title,body,`${del?'<button type="button" class="btn bad" data-act="del">Delete</button>':'<span></span>'}<span class="row"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri" id="sv">Save</button></span>`)}
+  openSheet(title,body,`${del?'<button type="button" class="btn bad" data-act="del">Delete</button>':'<span></span>'}<span class="row">${o.back?`<button type="button" class="btn" data-act="${o.back}">Back</button>`:'<button type="button" class="btn" data-act="close">Cancel</button>'}<button class="btn pri" id="sv">${esc(o.save||'Save')}</button></span>`)}
 $('#sf').addEventListener('submit',async e=>{if(!onSave)return;e.preventDefault();const v={};
   fields.forEach(f=>{const id='f_'+f.n;if(f.t==='multi')v[f.n]=[...document.querySelectorAll('[name="'+id+'"]:checked')].map(x=>x.value);
     else{const x=$('#'+id).value;v[f.n]=f.t==='number'?(parseFloat(x)||0):x.trim()}});
   const b=$('#sv');b.disabled=true;try{await onSave(v);$('#sheet').close()}catch(err){$('#serr').textContent=whyNot(err)}b.disabled=false});
-const whyNot=e=>e&&e.code==='x'?e.message:e&&e.code==='too_big'?'That is too large to save.':e&&e.code==='bad_code'?'The trip code is no longer valid. Reload the page.':e&&e.code==='locked'?'Too many tries. Wait '+waitText(e)+' and try again.':e&&e.code==='bad_pin'?'That PIN is not right.':e&&e.code==='weak_pin'?'Use a PIN of 4 to 6 digits.':e&&e.code==='name_taken'?'That name is already on the trip. Pick it from the list and enter the PIN.':e&&e.code==='need_member'?'Join the group first, so this is saved under your name.':e&&e.code==='forbidden'?'You can only change your own.':e&&e.code==='weak_code'?'That trip code is too easy to guess.':'Not saved. Check your connection and try again.';
+const whyNot=e=>e&&e.code==='x'?e.message:e&&e.code==='too_big'?'That is too large to save.':e&&e.code==='bad_code'?'The trip code is no longer valid. Reload the page.':e&&e.code==='locked'?'Too many tries. Wait '+waitText(e)+' and try again.':e&&e.code==='bad_pin'?'That PIN is not right.':e&&e.code==='weak_pin'?'Use a PIN of 4 to 6 digits.':e&&e.code==='name_taken'?'That name is already on the trip. Go back, choose I already have a name and enter the PIN.':e&&e.code==='need_member'?'Join the group first, so this is saved under your name.':e&&e.code==='forbidden'?'You can only change your own.':e&&e.code==='weak_code'?'That trip code is too easy to guess.':'Not saved. Check your connection and try again.';
 const stop=msg=>{const e=new Error(msg);e.code='x';return e};
 
 /* ---------- forms per collection ---------- */
@@ -420,12 +440,12 @@ const F={
   flights:i=>[{n:'code',l:'Flight number',v:i.code,req:1},{n:'from',l:'From',v:i.from},{n:'to',l:'To',v:i.to},{n:'dep',l:'Departs (local time at that airport)',t:'datetime-local',v:i.dep},{n:'depTz',l:'Departure time zone',t:'select',o:[['','Not set']].concat(TZS),v:i.depTz||''},{n:'arr',l:'Arrives (local time at that airport)',t:'datetime-local',v:i.arr},{n:'arrTz',l:'Arrival time zone',t:'select',o:[['','Not set']].concat(TZS),v:i.arrTz||''},{n:'who',l:'Who is on it',v:i.who},{n:'ref',l:'Booking reference',v:i.ref},{n:'note',l:'Note',t:'textarea',v:i.note}],
   stays:i=>[{n:'name',l:'Name',v:i.name,req:1},{n:'address',l:'Address',v:i.address},{n:'checkin',l:'Check in',t:'date',v:i.checkin},{n:'checkout',l:'Check out',t:'date',v:i.checkout},{n:'ref',l:'Booking reference',v:i.ref},{n:'link',l:'Booking page (https link)',v:i.link},{n:'note',l:'Notes (arrival time, house rules, parking)',t:'textarea',v:i.note,hint:'Everyone with the trip code can read this. Leave out passwords and card numbers.'}],
   events:i=>[{n:'title',l:'What',v:i.title,req:1},{n:'date',l:'Day',t:'date',v:i.date,req:1},{n:'time',l:'Time',t:'time',v:i.time},{n:'note',l:'Note',t:'textarea',v:i.note}],
-  chores:i=>[{n:'task',l:'Chore',v:i.task,req:1},{n:'day',l:'Day',t:'date',v:i.day},{n:'who',l:'Who',t:'select',o:[['','Nobody yet'],...memberOpts()],v:i.who||''}],
+  chores:i=>[{n:'task',l:'Corvee task',v:i.task,req:1},{n:'day',l:'Day',t:'date',v:i.day},{n:'who',l:'Who',t:'select',o:[['','Nobody yet'],...memberOpts()],v:i.who||''}],
   expenses:i=>[{n:'desc',l:'What was it',v:i.desc,req:1},{n:'amount',l:'Amount in '+cur(),t:'number',v:i.amount,req:1},{n:'paidBy',l:'Who paid',t:'select',o:memberOpts(),v:i.paidBy||uid},{n:'split',l:'Split between',t:'multi',o:memberOpts(),v:i.split&&i.split.length?i.split:Object.keys(S.members)},{n:'date',l:'Day',t:'date',v:i.date||today()}],
   places:i=>[{n:'name',l:'Name',v:i.name,req:1},{n:'kind',l:'Kind',t:'select',o:Object.entries(KINDS),v:i.kind||'todo'},{n:'address',l:'Address or area',v:i.address},{n:'note',l:'Why go',t:'textarea',v:i.note}],
   polls:i=>i.id?[{n:'q',l:'Question',v:i.q,req:1}]:[{n:'q',l:'Question',req:1},{n:'opts',l:'Options, one per line',t:'textarea'}]
 };
-const NAMES={flights:'flight',stays:'stay',events:'agenda item',chores:'chore',expenses:'expense',places:'place',polls:'poll'};
+const NAMES={flights:'flight',stays:'stay',events:'agenda item',chores:'corvee task',expenses:'expense',places:'place',polls:'poll'};
 async function locate(d){const dest=(S.trip&&S.trip.dest)||'',q=d.address||d.name;const g=(await geo(q+(dest?', '+dest:'')))||(await geo(q));d.lat=g?g.lat:null;d.lon=g?g.lon:null}
 function openEdit(col,id,preset){if(needJoin())return;const item=id?S[col].find(x=>x.id===id):(preset||{});if(!item)return;
   if(col==='expenses'&&!Object.keys(S.members).length)return info('Join first','<p>Expenses are split between people who have joined. Tap Join the group on the Today screen first.</p>');
@@ -456,13 +476,11 @@ $('#pick').addEventListener('change',async e=>{const fs=[...e.target.files];e.ta
   banner(bad?bad+' photo'+(bad>1?'s':'')+' could not be uploaded.':'')});
 
 /* ---------- actions ---------- */
-const TUT=[['One place for the whole trip','Everything the group needs lives here: flights, stays, agenda, money, chores and photos. Whatever one person adds, everyone sees within a few seconds.'],
-  ['Say who you are','On Today, tap Join the group, type your name and choose a PIN of 4 to 6 digits. On a new phone, pick your name and type the same PIN. That way nobody else can speak or vote as you.'],
-  ['The bar at the bottom','Today, Agenda, Chat, Budget and Places are one tap away. Everything else opens from the Trip list on Today. The Today button at the top brings you back.'],
-  ['Agree and divide','Polls settle group decisions. Corvee divides the chores. Budget keeps track of who paid and tells you who owes whom at the end.'],
-  ['Finding your way','Stays and places appear as pins on the map. Each has a Google Maps and a Waze button that opens the route on your phone.'],
+const TUT=[['One place for the whole trip','Flights, stays, agenda, money, corvee and photos, for the whole group. Whatever one person adds, everyone sees within seconds. The bar at the bottom has the main screens; the rest is in the Trip list on Today.'],
+  ['Say who you are','Tap Who are you? on Today, type your name and choose a PIN of 4 to 6 digits. On a new phone, choose I already have a name and type the same PIN.'],
   ['Put it on your home screen','In your browser menu, choose Add to Home Screen. TripHub then opens like a normal app.']];
 function tut(i){onSave=null;fields=[];const t=TUT[i];openSheet(t[0],`<p>${t[1]}</p><div class="mute">Step ${i+1} of ${TUT.length}</div>`,i<TUT.length-1?`<button type="button" class="btn" data-act="close">Skip</button><button type="button" class="btn pri" data-act="tut" data-i="${i+1}">Next</button>`:'<span></span><button class="btn pri" value="close">Got it</button>')}
+const PINHELP='Your PIN stops others from posting as you.';
 const needJoin=()=>{if(joined())return false;A.join();return true};
 const gerr=t=>{const e=$('#g_err');if(e)e.textContent=t};
 const WORDS='acorn alder amber anchor apple apricot arcade arrow atlas aurora badger bamboo banjo basil beacon berry birch blaze bloom breeze brook cabin camel candle canyon cedar cello cherry citrus cloud clover cobalt comet coral creek cricket daisy delta dune eagle ember fable falcon fern finch flint forest frost garden ginger glade glen goose harbor hazel heron honey horizon iris island ivory jade jasmine juniper kettle lagoon lantern lark lemon lilac linen lotus lunar maple marble meadow melon meteor mint mist mocha moss nectar north olive onyx orchid otter panda papaya peach pebble pepper petal piano pine plum poppy quartz rabbit radar raven reef river robin rocket saffron sage sand sierra silk slate sparrow spring spruce stone storm summer swan tango temple thistle timber topaz trail tulip turtle valley velvet violet walnut willow winter wren yarrow zephyr'.split(' ');
@@ -478,13 +496,19 @@ const A={
   close:()=>$('#sheet').close(),
   del:async(d,el)=>{if(el.dataset.sure){try{await onDel();$('#sheet').close()}catch(e){$('#serr').textContent=whyNot(e)}}else{el.dataset.sure=1;el.textContent='Tap again to delete'}},
   trip:()=>{if(needJoin())return;const t=S.trip||{};form('The trip',[{n:'name',l:'Trip name',v:t.name,req:1},{n:'dest',l:'Destination (city first, for example Lisbon, Portugal)',v:t.dest},{n:'start',l:'First day',t:'date',v:t.start},{n:'end',l:'Last day',t:'date',v:t.end},{n:'tz',l:'Time zone of the destination',t:'select',o:[['','Same as my phone']].concat(TZS),v:t.tz||''},{n:'currency',l:'Currency for expenses',t:'select',o:['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','TRY','MAD','THB','IDR','JPY','AUD','CAD','ZAR'].map(c=>[c,c]),v:t.currency||'EUR'}],v=>db.doc('trip/main').set({...t,...v}))},
-  join:()=>{const ms=memberOpts();form('Who are you?',[...(ms.length?[{n:'who',l:'Already in the list?',t:'select',o:[['','No, I am new'],...ms],v:''}]:[]),{n:'nick',l:'Your name (if you are new)',v:''},{n:'pin',l:'PIN (4 to 6 digits)',t:'password',mode:'numeric',max:6,ac:'off',hint:'A PIN keeps your name yours. New here? Choose one. Already listed? Type yours. If your name has no PIN yet, the number you type now becomes yours.'}],async v=>{
-    const pin=pinOf(v);if(v.who)await adopt(await api('POST','/api/claim',{id:v.who,pin}));else{if(!v.nick)throw stop('Type your name, or pick yourself from the list.');await adopt(await api('POST','/api/join',{nick:v.nick,pin}))}})},
+  join:()=>{const ms=memberOpts();if(!ms.length)return A.joinnew();onSave=null;fields=[];
+    openSheet('Who are you?','<button type="button" class="btn pri" data-act="joinnew">I\'m new</button><button type="button" class="btn" data-act="joinold">I already have a name</button>','<span></span><button type="button" class="btn" data-act="close">Cancel</button>')},
+  joinnew:()=>{const ms=memberOpts();form('Who are you?',[{n:'nick',l:'Your name',v:'',req:1},{n:'pin',l:'Choose a PIN (4 to 6 digits)',t:'password',mode:'numeric',max:6,ac:'off',hint:PINHELP}],async v=>{
+    const pin=pinOf(v);if(!v.nick)throw stop('Type your name.');await adopt(await api('POST','/api/join',{nick:v.nick,pin}))},null,{save:'Join',back:ms.length?'join':''})},
+  joinold:()=>{const ms=memberOpts();form('Who are you?',[{n:'who',l:'Your name',t:'select',o:[['','Pick your name'],...ms],v:''},{n:'pin',l:'Your PIN',t:'password',mode:'numeric',max:6,ac:'off',hint:PINHELP}],async v=>{
+    if(!v.who)throw stop('Pick your name.');await adopt(await api('POST','/api/claim',{id:v.who,pin:pinOf(v)}))},null,{save:'Continue',back:'join'});
+    const w=$('#f_who');w.addEventListener('change',()=>{$('#sv').textContent=w.value?'Continue as '+nm(w.value):'Continue'})},
   pin:()=>{if(!uid||!S.members[uid])return A.join();const set=!S.members[uid].pinSet;form(set?'Choose your PIN':'Your PIN',[{n:'pin',l:set?'Choose a PIN (4 to 6 digits)':'PIN for '+nm(uid),t:'password',mode:'numeric',max:6,ac:'off',hint:set?'You will need this PIN to be you on a new phone.':'The same PIN you chose before.'}],async v=>{await adopt(await api('POST','/api/claim',{id:uid,pin:pinOf(v)}))})},
   resetpin:()=>{if(!joined()||S.members[uid].role!=='admin')return;const ms=memberOpts().filter(x=>x[0]!==uid);if(!ms.length)return info('Forgot PIN','<p>Nobody else has joined yet.</p>');form('Forgot PIN',[{n:'who',l:'Who needs a new PIN?',t:'select',o:ms},{n:'ok',l:'Type RESET to confirm',hint:'They choose a new PIN the next time they open the app.'}],async v=>{if(v.ok!=='RESET')throw stop('Type RESET in capitals to confirm.');await api('POST','/api/members/reset-pin',{id:v.who});await sync()})},
   leave:(d,el)=>{if(!el.dataset.sure){el.dataset.sure=1;el.textContent='Tap again to sign out';return}ls.set('th_code',null);ls.set('th_uid',null);ls.set('th_token',null);ls.set('th_member',null);location.reload()},
   copy:async(d,el)=>{try{await navigator.clipboard.writeText(location.origin);el.textContent='Link copied'}catch(e){info('Link to share','<p>'+esc(location.origin)+'</p>')}},
   note:d=>{if(needJoin())return;form('Note for '+fd(d.date),[{n:'text',l:'Note',t:'textarea',v:S.notes[d.date]||''}],v=>v.text?db.doc('daynotes/'+d.date).set({text:v.text,by:uid}):db.doc('daynotes/'+d.date).delete())},
+  dayplus:d=>{if(needJoin())return;onSave=null;fields=[];openSheet('Add to '+fd(d.date),`<button type="button" class="btn pri" data-act="edit" data-col="events" data-date="${d.date}">Add item</button><button type="button" class="btn" data-act="note" data-date="${d.date}">Add note</button>`,'<span></span><button type="button" class="btn" data-act="close">Cancel</button>')},
   wk:d=>{wk=new Date(weekBase());wk.setDate(wk.getDate()+(+d.d));render()},
   pf:d=>{placeFilter=d.k;render()},
   vote:d=>{if(!needJoin())db.collection('polls').doc(d.id).update({votes:{[uid]:+d.i}}).catch(e=>banner(whyNot(e)))},

@@ -443,17 +443,31 @@ async function canTouchPhoto(db, member, assetId, item) {
 // Live weather for the guide, from Open-Meteo (same source as the Weather screen). Short wait; if it
 // fails the guide simply answers without it.
 const WX_CODES = {0:'clear',1:'mostly clear',2:'partly cloudy',3:'cloudy',45:'fog',48:'fog',51:'light drizzle',53:'drizzle',55:'heavy drizzle',61:'light rain',63:'rain',65:'heavy rain',80:'rain showers',81:'rain showers',82:'heavy showers',95:'thunderstorm',96:'thunderstorm',99:'thunderstorm'};
+// Same rule as the phone (pickPlace in index.html): several places can share a name ("Bali" is also a town in India).
+// Use the country typed after the comma, then the best-known one: islands and regions first, then largest population.
+const BIG_PLACE = /^(ISL|ISLS|ADM1|ADM2|RGN|PCLI|PCLD)$/;
+function pickPlace(rs, dest) {
+  rs = rs || [];
+  const cc = String(dest || '').split(',').slice(1).map(x => x.trim().toLowerCase()).filter(Boolean);
+  let pool = rs;
+  if (cc.length) {
+    const m = rs.filter(r => cc.some(c => [r.country, r.country_code, r.admin1].some(x => x && String(x).toLowerCase() === c)));
+    if (m.length) pool = m;
+  }
+  const sc = r => (+r.population || 0) + (BIG_PLACE.test(r.feature_code || '') ? 1e6 : 0);
+  return [...pool].sort((a, b) => sc(b) - sc(a))[0] || null;
+}
 async function guideWeather(dest) {
   if (!dest) return '';
   try {
     const t = AbortSignal.timeout(4000);
-    const g = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(String(dest).split(',')[0].trim()), { signal: t })).json();
-    const p = g.results && g.results[0];
+    const g = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=' + encodeURIComponent(String(dest).split(',')[0].trim()), { signal: t })).json();
+    const p = pickPlace(g.results, dest);
     if (!p) return '';
     const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code,precipitation&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=5`, { signal: t })).json();
     const c = f.current || {}, d = f.daily || {};
     const days = (d.time || []).map((day, i) => `${day}: ${WX_CODES[d.weather_code[i]] || 'mixed'}, ${Math.round(d.temperature_2m_min[i])}-${Math.round(d.temperature_2m_max[i])} C, rain chance ${d.precipitation_probability_max[i] ?? '?'}%`).join('; ');
-    return `Live weather in ${p.name} (Open-Meteo, local time ${c.time || '?'}, time zone ${f.timezone || '?'}): now ${WX_CODES[c.weather_code] || 'mixed'}, ${Math.round(c.temperature_2m)} C, rain ${c.precipitation ?? 0} mm. Next days: ${days}.`;
+    return `Live weather in ${p.name}${p.country ? ', ' + p.country : ''} (Open-Meteo, local time ${c.time || '?'}, time zone ${f.timezone || '?'}): now ${WX_CODES[c.weather_code] || 'mixed'}, ${Math.round(c.temperature_2m)} C, rain ${c.precipitation ?? 0} mm. Next days: ${days}.`;
   } catch (e) { return ''; }
 }
 
